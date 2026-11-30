@@ -23,12 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  actualizar-y-publicar:
+  actualizar:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
@@ -42,7 +38,7 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias y Chromium (Playwright)
         run: |
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
@@ -79,6 +75,16 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: '_site'
+
+  publicar:
+    needs: actualizar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Esperar indexación del artefacto
+        run: sleep 5
 
       - name: Publicar en GitHub Pages
         id: deployment
