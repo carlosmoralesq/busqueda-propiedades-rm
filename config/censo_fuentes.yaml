@@ -113,13 +113,13 @@ fuentes:
   nombre: RE/MAX Chile
   categoria: corredora_tradicional
   url_base: https://www.remax.cl
-  url_arriendo_rm: https://www.remax.cl/propiedades-en-arriendo
+  url_arriendo_rm: https://www.remax.cl/listings?Country=Chile&Province=47862&CountryId=1028&ProvinceNM=47862-Santiago&ListingClass=-1&TransactionTypeUID=260
   instagram: '@remaxchile'
   cobertura: Toda la RM (red masiva de agentes)
   estado_censo: activa
-  metodo_extraccion: asistido
+  metodo_extraccion: auto_playwright
   prioridad: 1
-  notas: Alta rotación de casas y departamentos en comunas prioritarias.
+  notas: Alta rotación de casas y departamentos en comunas prioritarias (integrado con Playwright headless).
 - id: fuenzalida
   nombre: Fuenzalida Propiedades
   categoria: corredora_tradicional

@@ -43,7 +43,9 @@ jobs:
           cache: 'pip'
 
       - name: Instalar dependencias
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
 
       - name: Ejecutar búsqueda recurrente de propiedades RM
         run: python src/main.py run

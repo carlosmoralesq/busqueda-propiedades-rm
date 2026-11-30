@@ -233,3 +233,51 @@ def test_sqlite_idempotency_price_drop_dedup_and_exports(tmp_path: Path):
         dash_html = dash_p.read_text(encoding="utf-8")
         assert "leaflet" in dash_html.lower()
         assert "Google Maps" in dash_html
+
+
+def test_remax_card_parser():
+    from src.connectors.remax import RemaxConnector
+
+    perfil = load_perfil()
+    conn = RemaxConnector(perfil)
+
+    # Casa válida en La Reina dentro de presupuesto
+    raw_ok, approx_clp = conn._build_listing(
+        {
+            "testId": "listing-card-1028-99",
+            "href": "/es-cl/propiedades/casa/arriendo/la-reina/av-larrain-5000/1028-99",
+            "priceText": "1.200.000 $ Mensual",
+            "firstPrice": "1.200.000 $",
+            "recurrence": "Mensual",
+            "propType": "Casa",
+            "address": "Av. Larraín 5000, La Reina, Santiago, Metropolitana De Santiago, Chile",
+            "status": "Usada",
+            "img": "https://cdn.example.com/1.jpg",
+            "labels": ["Dormitorios: 3", "Baños:: 2", "Sup. Habitable(m2) 115,5"],
+        },
+        "casa",
+        41433.0,
+    )
+    assert raw_ok is not None
+    assert approx_clp == 1200000
+    assert raw_ok.comuna == "La Reina"
+    assert raw_ok.dormitorios == 3
+    assert raw_ok.m2_utiles == 115.5
+
+    # Propiedad ya arrendada debe omitirse
+    raw_rented, _ = conn._build_listing(
+        {
+            "testId": "listing-card-1028-100",
+            "href": "/es-cl/propiedades/departamento/arriendo/nunoa/1028-100",
+            "priceText": "950.000 $",
+            "firstPrice": "950.000 $",
+            "recurrence": "Mensual",
+            "propType": "Departamento",
+            "address": "Ñuñoa, Santiago",
+            "status": "Arrendada",
+            "labels": ["Dormitorios: 3"],
+        },
+        "departamento",
+        41433.0,
+    )
+    assert raw_rented is None

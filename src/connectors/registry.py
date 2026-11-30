@@ -9,6 +9,7 @@ from .chilepropiedades import ChilepropiedadesConnector
 from .fuenzalida import FuenzalidaConnector
 from .la_casa_de_juana import LaCasaDeJuanaConnector
 from .portal_inmobiliario import PortalInmobiliarioConnector
+from .remax import RemaxConnector
 from .schumacher import SchumacherConnector
 from .toctoc import TocTocConnector
 
@@ -16,6 +17,7 @@ CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "portal_inmobiliario": PortalInmobiliarioConnector,
     "toctoc": TocTocConnector,
     "chilepropiedades": ChilepropiedadesConnector,
+    "remax": RemaxConnector,
     "fuenzalida": FuenzalidaConnector,
     "schumacher": SchumacherConnector,
     "la_casa_de_juana": LaCasaDeJuanaConnector,
