@@ -1,0 +1,235 @@
+"""Pruebas unitarias deterministas del núcleo de búsqueda de propiedades RM."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.config_loader import load_censo, load_perfil
+from src.connectors.base import RawListing
+from src.currency import convert_to_clp
+from src.dashboard_generator import generate_dashboard_html
+from src.db import PropertyDB
+from src.exporter import export_csv, export_excel
+from src.filter_engine import evaluate_property
+from src.link_builder import build_assisted_links
+from src.normalizer import build_google_maps_url, normalize_comuna, parse_price_text
+from src.pipeline import normalize_and_evaluate
+
+
+def test_comuna_normalization_variants():
+    assert normalize_comuna("nunoa") == "Ñuñoa"
+    assert normalize_comuna("ÑUÑOA") == "Ñuñoa"
+    assert normalize_comuna("Sector Plaza Nunoa, Region Metropolitana") == "Ñuñoa"
+    assert normalize_comuna("penalolen") == "Peñalolén"
+    assert normalize_comuna("Peñalolen") == "Peñalolén"
+    assert normalize_comuna("San Miguel, Santiago") == "San Miguel"
+    assert normalize_comuna("Providencia") == "Providencia"
+    assert normalize_comuna("La Reina") == "La Reina"
+    assert normalize_comuna("Las Condes") == "Las Condes"
+
+
+def test_price_parsing_and_uf_to_clp():
+    monto, mon = parse_price_text("$ 1.050.000")
+    assert monto == 1050000.0 and mon == "CLP"
+
+    monto_uf, mon_uf = parse_price_text("28,5 UF")
+    assert monto_uf == 28.5 and mon_uf == "UF"
+    assert convert_to_clp(monto_uf, mon_uf, 38500.0) == 1097250
+
+
+def test_dual_path_budget_and_gc_reference():
+    perfil = load_perfil()
+
+    # Casa dentro de tope ($1.300.000)
+    ev_casa_ok = evaluate_property(
+        {"titulo": "Casa en La Reina", "tipo_propiedad": "casa", "comuna": "La Reina", "precio_clp": 1250000, "dormitorios": 3, "m2_utiles": 95},
+        perfil,
+    )
+    assert ev_casa_ok.incluida is True
+    assert ev_casa_ok.costo_total_estimado_clp == 1250000
+    assert ev_casa_ok.es_gasto_comun_estimado is False
+
+    # Casa sobre tope ($1.350.000) -> excluida (precio intransable)
+    ev_casa_cara = evaluate_property(
+        {"titulo": "Casa cara", "tipo_propiedad": "casa", "comuna": "La Reina", "precio_clp": 1350000, "dormitorios": 4, "m2_utiles": 140},
+        perfil,
+    )
+    assert ev_casa_cara.incluida is False
+    assert ev_casa_cara.cumple_precio is False
+
+    # Depto dentro de tope ($1.080.000) sin GC -> suma $200.000 referencial
+    ev_depto_est = evaluate_property(
+        {"titulo": "Depto Nunoa", "tipo_propiedad": "departamento", "comuna": "nunoa", "precio_clp": 1080000, "dormitorios": 3, "m2_utiles": 80},
+        perfil,
+    )
+    assert ev_depto_est.incluida is True
+    assert ev_depto_est.es_gasto_comun_estimado is True
+    assert ev_depto_est.costo_total_estimado_clp == 1280000
+
+    # Depto con GC real ($165.000) -> usa GC real para total
+    ev_depto_real = evaluate_property(
+        {"titulo": "Depto Providencia", "tipo_propiedad": "departamento", "comuna": "Providencia", "precio_clp": 1050000, "gastos_comunes_clp": 165000, "dormitorios": 3, "m2_utiles": 85},
+        perfil,
+    )
+    assert ev_depto_real.incluida is True
+    assert ev_depto_real.es_gasto_comun_estimado is False
+    assert ev_depto_real.costo_total_estimado_clp == 1215000
+
+    # Depto sobre tope ($1.150.000) -> excluida
+    ev_depto_caro = evaluate_property(
+        {"titulo": "Depto caro", "tipo_propiedad": "departamento", "comuna": "Providencia", "precio_clp": 1150000, "dormitorios": 3, "m2_utiles": 90},
+        perfil,
+    )
+    assert ev_depto_caro.incluida is False
+    assert ev_depto_caro.cumple_precio is False
+
+
+def test_null_safe_missing_attributes_included():
+    perfil = load_perfil()
+
+    # Faltan dormitorios, m2, estacionamiento y bodega -> INCLUIDA igual si cumple precio
+    ev_missing = evaluate_property(
+        {
+            "titulo": "Departamento amplio Ñuñoa",
+            "tipo_propiedad": "departamento",
+            "comuna": "nunoa",
+            "precio_clp": 980000,
+            "dormitorios": None,
+            "m2_utiles": None,
+            "estacionamientos": None,
+            "bodega": None,
+        },
+        perfil,
+    )
+    assert ev_missing.incluida is True
+    assert set(ev_missing.datos_faltantes) == {"dormitorios", "m2_utiles", "estacionamiento", "bodega"}
+
+    # Pero si explícitamente tiene 2 dormitorios -> excluida
+    ev_2d = evaluate_property(
+        {"titulo": "Depto 2D", "tipo_propiedad": "departamento", "comuna": "Ñuñoa", "precio_clp": 900000, "dormitorios": 2},
+        perfil,
+    )
+    assert ev_2d.incluida is False
+
+    # Si explícitamente tiene 60 m² (<75) -> excluida
+    ev_chico = evaluate_property(
+        {"titulo": "Depto 3D chico", "tipo_propiedad": "departamento", "comuna": "Ñuñoa", "precio_clp": 900000, "dormitorios": 3, "m2_utiles": 60},
+        perfil,
+    )
+    assert ev_chico.incluida is False
+
+
+def test_priority_comunas_without_discarding_others():
+    perfil = load_perfil()
+
+    ev_prio = evaluate_property(
+        {"titulo": "Casa Peñalolen", "tipo_propiedad": "casa", "comuna": "penalolen", "precio_clp": 1200000, "dormitorios": 3},
+        perfil,
+    )
+    assert ev_prio.incluida is True
+    assert ev_prio.es_comuna_prioritaria is True
+    assert ev_prio.prioridad_orden == 6
+
+    ev_otra = evaluate_property(
+        {"titulo": "Casa Maipu", "tipo_propiedad": "casa", "comuna": "Maipu", "precio_clp": 950000, "dormitorios": 3},
+        perfil,
+    )
+    assert ev_otra.incluida is True
+    assert ev_otra.es_comuna_prioritaria is False
+    assert ev_otra.prioridad_orden == 99
+
+
+def test_google_maps_url_levels():
+    url_ex, prec_ex = build_google_maps_url(lat=-33.4569, lon=-70.6036, comuna="Ñuñoa")
+    assert prec_ex == "exacta" and "-33.456900,-70.603600" in url_ex
+
+    url_calle, prec_calle = build_google_maps_url(direccion="Av. Irarrázaval 2500", comuna="nunoa")
+    assert prec_calle == "calle" and "google.com/maps" in url_calle
+
+    url_com, prec_com = build_google_maps_url(comuna="San Miguel")
+    assert prec_com == "comuna" and "San+Miguel" in url_com
+
+
+def test_sqlite_idempotency_price_drop_dedup_and_exports(tmp_path: Path):
+    perfil = load_perfil()
+    censo = load_censo()
+    db_file = tmp_path / "test.db"
+
+    with PropertyDB(db_file) as db:
+        db.sync_fuentes(censo.get("fuentes", []))
+        r1 = db.start_run(38500.0, "test")
+
+        raw1 = RawListing(
+            fuente_id="chilepropiedades",
+            external_id="cp-100",
+            url="https://chilepropiedades.cl/ver-publicacion/100",
+            titulo="Departamento 3D en Nunoa con bodega y estacionamiento",
+            tipo_propiedad="departamento",
+            comuna="nunoa",
+            direccion_referencial="Av. Pedro de Valdivia 3400",
+            precio_monto=1050000,
+            moneda="CLP",
+            gastos_comunes_clp=175000,
+            dormitorios=3,
+            banos=2,
+            m2_utiles=84,
+            estacionamientos=1,
+            bodega=True,
+        )
+        rec1 = normalize_and_evaluate(raw1, 38500.0, perfil)
+        ev1, pid1 = db.upsert_property(rec1, r1)
+        assert ev1 == "nueva"
+
+        # Mismo inmueble publicado en otra fuente -> debe compartir fingerprint
+        raw_dup = RawListing(
+            fuente_id="fuenzalida",
+            external_id="fz-999",
+            url="https://www.fuenzalida.com/propiedad/999",
+            titulo="Depto 3 dormitorios Ñuñoa",
+            tipo_propiedad="departamento",
+            comuna="Ñuñoa",
+            precio_monto=1050000,
+            moneda="CLP",
+            dormitorios=3,
+            m2_utiles=85,
+        )
+        rec_dup = normalize_and_evaluate(raw_dup, 38500.0, perfil)
+        db.upsert_property(rec_dup, r1)
+
+        # Usuario marca estado y nota
+        db.update_user_state(pid1, estado_usuario="interesante", notas="Visitar el sábado")
+
+        # Segunda corrida: mismo precio -> actualizada y preserva notas
+        r2 = db.start_run(38500.0, "test")
+        ev2, _ = db.upsert_property(rec1, r2)
+        assert ev2 == "actualizada"
+
+        # Tercera corrida: baja de precio de $80.000
+        r3 = db.start_run(38500.0, "test")
+        raw1.precio_monto = 970000
+        rec1_drop = normalize_and_evaluate(raw1, 38500.0, perfil)
+        ev3, _ = db.upsert_property(rec1_drop, r3)
+        assert ev3 == "cambio_precio"
+
+        props = db.get_properties(only_active=True)
+        p1 = next(p for p in props if p["id"] == pid1)
+        assert p1["estado_usuario"] == "interesante"
+        assert p1["notas"] == "Visitar el sábado"
+        assert p1["cambio_precio_reciente_clp"] == -80000
+        assert len(db.get_price_history()) >= 3
+
+        # Verificar exportaciones y dashboard con mapa
+        csv_p = export_csv(props, tmp_path / "out.csv")
+        xlsx_p = export_excel(props, db.get_price_history(), r3, tmp_path / "out.xlsx")
+        dash_p = generate_dashboard_html(
+            props, db.get_fuentes(), build_assisted_links(perfil, censo), db.get_latest_run(), perfil, tmp_path / "dash.html"
+        )
+        assert csv_p.exists() and xlsx_p.exists() and dash_p.exists()
+        dash_html = dash_p.read_text(encoding="utf-8")
+        assert "leaflet" in dash_html.lower()
+        assert "Google Maps" in dash_html

@@ -1,0 +1,537 @@
+"""Capa de persistencia SQLite (fuente única de verdad, historial de precios y estados del usuario)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .config_loader import DB_PATH
+
+ESTADOS_USUARIO_VALIDOS = ("nueva", "revisada", "interesante", "contactada", "visitada", "descartada")
+
+
+class PropertyDB:
+    def __init__(self, db_path: Path | str = DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(self.db_path))
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON;")
+        self._init_schema()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> "PropertyDB":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def _init_schema(self) -> None:
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS uf_cache (
+                fecha TEXT PRIMARY KEY,
+                valor_clp REAL NOT NULL,
+                origen TEXT NOT NULL,
+                actualizado_en TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS fuentes (
+                id TEXT PRIMARY KEY,
+                nombre TEXT NOT NULL,
+                categoria TEXT NOT NULL,
+                url_base TEXT,
+                url_arriendo_rm TEXT,
+                instagram TEXT,
+                estado_censo TEXT NOT NULL,
+                metodo_extraccion TEXT NOT NULL,
+                prioridad INTEGER DEFAULT 2,
+                ultima_corrida_ok TEXT,
+                ultimo_conteo INTEGER DEFAULT 0,
+                ultimo_error TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS corridas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha_inicio TEXT NOT NULL,
+                fecha_fin TEXT,
+                uf_usada REAL,
+                uf_origen TEXT,
+                total_procesadas INTEGER DEFAULT 0,
+                nuevas INTEGER DEFAULT 0,
+                cambios_precio INTEGER DEFAULT 0,
+                bajas INTEGER DEFAULT 0,
+                errores TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS propiedades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fuente_id TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                url TEXT NOT NULL,
+                titulo TEXT NOT NULL,
+                tipo_propiedad TEXT DEFAULT 'desconocido',
+                comuna TEXT,
+                barrio_sector TEXT,
+                direccion_referencial TEXT,
+                lat REAL,
+                lon REAL,
+                ubicacion_precision TEXT DEFAULT 'sin_ubicacion',
+                google_maps_url TEXT,
+                moneda_original TEXT DEFAULT 'CLP',
+                precio_original REAL,
+                precio_clp INTEGER,
+                gastos_comunes_clp INTEGER,
+                costo_total_estimado_clp INTEGER,
+                es_gasto_comun_estimado INTEGER DEFAULT 0,
+                dormitorios INTEGER,
+                banos INTEGER,
+                m2_utiles REAL,
+                m2_totales REAL,
+                estacionamientos INTEGER,
+                bodega INTEGER,
+                imagen_url TEXT,
+                publicador TEXT,
+                descripcion_corta TEXT,
+                cumple_perfil INTEGER DEFAULT 1,
+                cumple_precio INTEGER DEFAULT 1,
+                es_comuna_prioritaria INTEGER DEFAULT 0,
+                prioridad_orden INTEGER DEFAULT 99,
+                datos_faltantes_json TEXT DEFAULT '[]',
+                motivos_descarte_json TEXT DEFAULT '[]',
+                fingerprint_dedup TEXT,
+                primera_vez_vista TEXT NOT NULL,
+                ultima_vez_vista TEXT NOT NULL,
+                primera_corrida_id INTEGER,
+                ultima_corrida_id INTEGER,
+                corridas_ausente INTEGER DEFAULT 0,
+                activa INTEGER DEFAULT 1,
+                cambio_precio_reciente_clp INTEGER DEFAULT 0,
+                estado_usuario TEXT DEFAULT 'nueva',
+                notas TEXT DEFAULT '',
+                calificacion INTEGER,
+                UNIQUE(fuente_id, external_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS historial_precios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                propiedad_id INTEGER NOT NULL REFERENCES propiedades(id) ON DELETE CASCADE,
+                fecha TEXT NOT NULL,
+                precio_clp INTEGER NOT NULL,
+                precio_original REAL,
+                moneda_original TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_prop_activa_prio
+                ON propiedades (activa, cumple_perfil, es_comuna_prioritaria DESC, prioridad_orden ASC);
+            CREATE INDEX IF NOT EXISTS idx_prop_fingerprint
+                ON propiedades (fingerprint_dedup);
+            """
+        )
+        self.conn.commit()
+
+    # --- UF Cache ---
+    def get_uf_for_date(self, fecha: str) -> float | None:
+        row = self.conn.execute("SELECT valor_clp FROM uf_cache WHERE fecha = ?", (fecha,)).fetchone()
+        return float(row["valor_clp"]) if row else None
+
+    def get_latest_uf(self) -> float | None:
+        row = self.conn.execute(
+            "SELECT valor_clp FROM uf_cache ORDER BY fecha DESC LIMIT 1"
+        ).fetchone()
+        return float(row["valor_clp"]) if row else None
+
+    def save_uf_for_date(self, fecha: str, valor_clp: float, origen: str) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            INSERT INTO uf_cache (fecha, valor_clp, origen, actualizado_en)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(fecha) DO UPDATE SET
+                valor_clp = excluded.valor_clp,
+                origen = excluded.origen,
+                actualizado_en = excluded.actualizado_en
+            """,
+            (fecha, valor_clp, origen, now),
+        )
+        self.conn.commit()
+
+    # --- Fuentes ---
+    def sync_fuentes(self, fuentes: list[dict[str, Any]]) -> None:
+        for f in fuentes:
+            self.conn.execute(
+                """
+                INSERT INTO fuentes (id, nombre, categoria, url_base, url_arriendo_rm, instagram,
+                                     estado_censo, metodo_extraccion, prioridad)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    nombre = excluded.nombre,
+                    categoria = excluded.categoria,
+                    url_base = excluded.url_base,
+                    url_arriendo_rm = excluded.url_arriendo_rm,
+                    instagram = excluded.instagram,
+                    estado_censo = excluded.estado_censo,
+                    metodo_extraccion = excluded.metodo_extraccion,
+                    prioridad = excluded.prioridad
+                """,
+                (
+                    f["id"],
+                    f["nombre"],
+                    f["categoria"],
+                    f.get("url_base"),
+                    f.get("url_arriendo_rm"),
+                    f.get("instagram"),
+                    f.get("estado_censo", "candidata"),
+                    f.get("metodo_extraccion", "pendiente"),
+                    f.get("prioridad", 2),
+                ),
+            )
+        self.conn.commit()
+
+    def update_fuente_run_status(self, fuente_id: str, conteo: int, error: str | None = None) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        if error is None:
+            self.conn.execute(
+                "UPDATE fuentes SET ultima_corrida_ok = ?, ultimo_conteo = ?, ultimo_error = NULL WHERE id = ?",
+                (now, conteo, fuente_id),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE fuentes SET ultimo_error = ? WHERE id = ?",
+                (error, fuente_id),
+            )
+        self.conn.commit()
+
+    # --- Corridas ---
+    def start_run(self, uf_usada: float, uf_origen: str) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        cur = self.conn.execute(
+            "INSERT INTO corridas (fecha_inicio, uf_usada, uf_origen) VALUES (?, ?, ?)",
+            (now, uf_usada, uf_origen),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def finish_run(
+        self,
+        corrida_id: int,
+        total_procesadas: int,
+        nuevas: int,
+        cambios_precio: int,
+        bajas: int,
+        errores: list[str],
+    ) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            UPDATE corridas
+            SET fecha_fin = ?, total_procesadas = ?, nuevas = ?,
+                cambios_precio = ?, bajas = ?, errores = ?
+            WHERE id = ?
+            """,
+            (now, total_procesadas, nuevas, cambios_precio, bajas, json.dumps(errores, ensure_ascii=False), corrida_id),
+        )
+        self.conn.commit()
+
+    def get_latest_run(self) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM corridas ORDER BY id DESC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    # --- Propiedades ---
+    def upsert_property(self, record: dict[str, Any], corrida_id: int) -> tuple[str, int]:
+        """
+        Inserta o actualiza una propiedad preservando estado_usuario, notas y calificacion.
+        Devuelve (evento, propiedad_id) donde evento es 'nueva' | 'cambio_precio' | 'actualizada'.
+        """
+        now = datetime.now().isoformat(timespec="seconds")
+        existing = self.conn.execute(
+            "SELECT id, precio_clp FROM propiedades WHERE fuente_id = ? AND external_id = ?",
+            (record["fuente_id"], record["external_id"]),
+        ).fetchone()
+
+        bodega_int = None if record.get("bodega") is None else (1 if record["bodega"] else 0)
+
+        if existing is None:
+            cur = self.conn.execute(
+                """
+                INSERT INTO propiedades (
+                    fuente_id, external_id, url, titulo, tipo_propiedad,
+                    comuna, barrio_sector, direccion_referencial, lat, lon,
+                    ubicacion_precision, google_maps_url,
+                    moneda_original, precio_original, precio_clp,
+                    gastos_comunes_clp, costo_total_estimado_clp, es_gasto_comun_estimado,
+                    dormitorios, banos, m2_utiles, m2_totales, estacionamientos, bodega,
+                    imagen_url, publicador, descripcion_corta,
+                    cumple_perfil, cumple_precio, es_comuna_prioritaria, prioridad_orden,
+                    datos_faltantes_json, motivos_descarte_json, fingerprint_dedup,
+                    primera_vez_vista, ultima_vez_vista, primera_corrida_id, ultima_corrida_id,
+                    corridas_ausente, activa, cambio_precio_reciente_clp
+                ) VALUES (
+                    ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
+                    ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?,
+                    ?, ?, ?, ?,
+                    0, 1, 0
+                )
+                """,
+                (
+                    record["fuente_id"],
+                    record["external_id"],
+                    record["url"],
+                    record["titulo"],
+                    record.get("tipo_propiedad", "desconocido"),
+                    record.get("comuna"),
+                    record.get("barrio_sector"),
+                    record.get("direccion_referencial"),
+                    record.get("lat"),
+                    record.get("lon"),
+                    record.get("ubicacion_precision", "sin_ubicacion"),
+                    record.get("google_maps_url"),
+                    record.get("moneda_original", "CLP"),
+                    record.get("precio_original"),
+                    record.get("precio_clp"),
+                    record.get("gastos_comunes_clp"),
+                    record.get("costo_total_estimado_clp"),
+                    1 if record.get("es_gasto_comun_estimado") else 0,
+                    record.get("dormitorios"),
+                    record.get("banos"),
+                    record.get("m2_utiles"),
+                    record.get("m2_totales"),
+                    record.get("estacionamientos"),
+                    bodega_int,
+                    record.get("imagen_url"),
+                    record.get("publicador"),
+                    record.get("descripcion_corta"),
+                    1 if record.get("cumple_perfil") else 0,
+                    1 if record.get("cumple_precio") else 0,
+                    1 if record.get("es_comuna_prioritaria") else 0,
+                    record.get("prioridad_orden", 99),
+                    json.dumps(record.get("datos_faltantes", []), ensure_ascii=False),
+                    json.dumps(record.get("motivos_descarte", []), ensure_ascii=False),
+                    record.get("fingerprint_dedup"),
+                    now,
+                    now,
+                    corrida_id,
+                    corrida_id,
+                ),
+            )
+            prop_id = int(cur.lastrowid)
+            if record.get("precio_clp") is not None:
+                self.conn.execute(
+                    """
+                    INSERT INTO historial_precios (propiedad_id, fecha, precio_clp, precio_original, moneda_original)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (prop_id, now, record["precio_clp"], record.get("precio_original"), record.get("moneda_original")),
+                )
+            self.conn.commit()
+            return "nueva", prop_id
+
+        prop_id = int(existing["id"])
+        old_price = existing["precio_clp"]
+        new_price = record.get("precio_clp")
+        delta = 0
+        evento = "actualizada"
+
+        # Registrar cambio de precio significativo (> $5.000 CLP para evitar micro-fluctuaciones diarias de UF)
+        if old_price is not None and new_price is not None and abs(new_price - old_price) >= 5000:
+            delta = int(new_price - old_price)
+            evento = "cambio_precio"
+            self.conn.execute(
+                """
+                INSERT INTO historial_precios (propiedad_id, fecha, precio_clp, precio_original, moneda_original)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (prop_id, now, new_price, record.get("precio_original"), record.get("moneda_original")),
+            )
+
+        self.conn.execute(
+            """
+            UPDATE propiedades SET
+                url = ?, titulo = ?, tipo_propiedad = ?,
+                comuna = COALESCE(?, comuna),
+                barrio_sector = COALESCE(?, barrio_sector),
+                direccion_referencial = COALESCE(?, direccion_referencial),
+                lat = COALESCE(?, lat),
+                lon = COALESCE(?, lon),
+                ubicacion_precision = CASE WHEN ? != 'sin_ubicacion' THEN ? ELSE ubicacion_precision END,
+                google_maps_url = COALESCE(?, google_maps_url),
+                moneda_original = ?, precio_original = ?, precio_clp = ?,
+                gastos_comunes_clp = COALESCE(?, gastos_comunes_clp),
+                costo_total_estimado_clp = ?,
+                es_gasto_comun_estimado = ?,
+                dormitorios = COALESCE(?, dormitorios),
+                banos = COALESCE(?, banos),
+                m2_utiles = COALESCE(?, m2_utiles),
+                m2_totales = COALESCE(?, m2_totales),
+                estacionamientos = COALESCE(?, estacionamientos),
+                bodega = COALESCE(?, bodega),
+                imagen_url = COALESCE(?, imagen_url),
+                publicador = COALESCE(?, publicador),
+                descripcion_corta = COALESCE(?, descripcion_corta),
+                cumple_perfil = ?, cumple_precio = ?,
+                es_comuna_prioritaria = ?, prioridad_orden = ?,
+                datos_faltantes_json = ?, motivos_descarte_json = ?,
+                fingerprint_dedup = ?,
+                ultima_vez_vista = ?, ultima_corrida_id = ?,
+                corridas_ausente = 0, activa = 1,
+                cambio_precio_reciente_clp = CASE WHEN ? != 0 THEN ? ELSE cambio_precio_reciente_clp END
+            WHERE id = ?
+            """,
+            (
+                record["url"],
+                record["titulo"],
+                record.get("tipo_propiedad", "desconocido"),
+                record.get("comuna"),
+                record.get("barrio_sector"),
+                record.get("direccion_referencial"),
+                record.get("lat"),
+                record.get("lon"),
+                record.get("ubicacion_precision", "sin_ubicacion"),
+                record.get("ubicacion_precision", "sin_ubicacion"),
+                record.get("google_maps_url"),
+                record.get("moneda_original", "CLP"),
+                record.get("precio_original"),
+                record.get("precio_clp"),
+                record.get("gastos_comunes_clp"),
+                record.get("costo_total_estimado_clp"),
+                1 if record.get("es_gasto_comun_estimado") else 0,
+                record.get("dormitorios"),
+                record.get("banos"),
+                record.get("m2_utiles"),
+                record.get("m2_totales"),
+                record.get("estacionamientos"),
+                bodega_int,
+                record.get("imagen_url"),
+                record.get("publicador"),
+                record.get("descripcion_corta"),
+                1 if record.get("cumple_perfil") else 0,
+                1 if record.get("cumple_precio") else 0,
+                1 if record.get("es_comuna_prioritaria") else 0,
+                record.get("prioridad_orden", 99),
+                json.dumps(record.get("datos_faltantes", []), ensure_ascii=False),
+                json.dumps(record.get("motivos_descarte", []), ensure_ascii=False),
+                record.get("fingerprint_dedup"),
+                now,
+                corrida_id,
+                delta,
+                delta,
+                prop_id,
+            ),
+        )
+        self.conn.commit()
+        return evento, prop_id
+
+    def mark_missing_for_source(self, fuente_id: str, corrida_id: int, max_ausencias: int = 2) -> int:
+        """Incrementa contador de ausencias para avisos no vistos en una fuente automática exitosa."""
+        self.conn.execute(
+            """
+            UPDATE propiedades
+            SET corridas_ausente = corridas_ausente + 1
+            WHERE fuente_id = ? AND activa = 1 AND (ultima_corrida_id IS NULL OR ultima_corrida_id < ?)
+            """,
+            (fuente_id, corrida_id),
+        )
+        cur = self.conn.execute(
+            """
+            UPDATE propiedades
+            SET activa = 0
+            WHERE fuente_id = ? AND activa = 1 AND corridas_ausente >= ?
+            """,
+            (fuente_id, max_ausencias),
+        )
+        self.conn.commit()
+        return cur.rowcount
+
+    def update_user_state(
+        self,
+        propiedad_id: int,
+        estado_usuario: str | None = None,
+        notas: str | None = None,
+        calificacion: int | None = None,
+    ) -> None:
+        if estado_usuario is not None and estado_usuario not in ESTADOS_USUARIO_VALIDOS:
+            raise ValueError(f"Estado inválido: {estado_usuario}")
+        updates = []
+        params: list[Any] = []
+        if estado_usuario is not None:
+            updates.append("estado_usuario = ?")
+            params.append(estado_usuario)
+        if notas is not None:
+            updates.append("notas = ?")
+            params.append(notas)
+        if calificacion is not None:
+            updates.append("calificacion = ?")
+            params.append(calificacion)
+        if not updates:
+            return
+        params.append(propiedad_id)
+        self.conn.execute(f"UPDATE propiedades SET {', '.join(updates)} WHERE id = ?", params)
+        self.conn.commit()
+
+    def get_properties(self, only_active: bool = True, only_matching: bool = False) -> list[dict[str, Any]]:
+        """Obtiene propiedades ordenadas: comunas prioritarias primero, luego precio total."""
+        where = []
+        if only_active:
+            where.append("p.activa = 1")
+        if only_matching:
+            where.append("p.cumple_perfil = 1")
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+
+        rows = self.conn.execute(
+            f"""
+            SELECT p.*,
+                   f.nombre AS fuente_nombre,
+                   f.categoria AS fuente_categoria,
+                   (SELECT COUNT(*) FROM propiedades p2
+                    WHERE p2.fingerprint_dedup IS NOT NULL
+                      AND p2.fingerprint_dedup = p.fingerprint_dedup
+                      AND p2.activa = 1) AS total_en_grupo_dedup
+            FROM propiedades p
+            LEFT JOIN fuentes f ON f.id = p.fuente_id
+            {where_sql}
+            ORDER BY
+                p.cumple_perfil DESC,
+                p.es_comuna_prioritaria DESC,
+                p.prioridad_orden ASC,
+                COALESCE(p.costo_total_estimado_clp, p.precio_clp, 999999999) ASC,
+                p.primera_vez_vista DESC
+            """
+        ).fetchall()
+
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["datos_faltantes"] = json.loads(d.get("datos_faltantes_json") or "[]")
+            d["motivos_descarte"] = json.loads(d.get("motivos_descarte_json") or "[]")
+            result.append(d)
+        return result
+
+    def get_price_history(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT h.fecha, p.titulo, p.comuna, p.tipo_propiedad, p.fuente_id,
+                   h.precio_clp, h.precio_original, h.moneda_original, p.url
+            FROM historial_precios h
+            JOIN propiedades p ON p.id = h.propiedad_id
+            ORDER BY h.fecha DESC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_fuentes(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM fuentes ORDER BY estado_censo ASC, prioridad ASC, nombre ASC"
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -1,0 +1,213 @@
+"""Punto de entrada CLI del sistema de búsqueda de propiedades RM."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+# Permitir ejecutar como `python src/main.py` desde la raíz del proyecto
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.census_checker import run_census_check
+from src.config_loader import DB_PATH, add_source_to_censo, ensure_directories, load_censo, load_perfil
+from src.connectors.inbox_connector import (
+    append_manual_entry,
+    infer_source_id_from_url,
+    try_fetch_url_metadata,
+)
+from src.db import PropertyDB
+from src.pipeline import rebuild_outputs, run_pipeline
+from src.web.server import serve_dashboard
+
+
+def cmd_census_check(args: argparse.Namespace) -> None:
+    print("Ejecutando diagnóstico técnico del censo de fuentes RM...")
+    results = run_census_check(update_yaml=not args.no_update)
+    auto_a = sum(1 for r in results if r["metodo_recomendado"] == "auto_http")
+    auto_b = sum(1 for r in results if r["metodo_recomendado"] == "auto_json_hidr")
+    asist = sum(1 for r in results if r["metodo_recomendado"] == "asistido")
+    print(f"Listo: {len(results)} fuentes evaluadas -> Nivel A (auto_http): {auto_a} | Nivel B (auto_json_hidr): {auto_b} | Nivel C (asistido): {asist}")
+    print("Reporte detallado generado en: docs/censo_diagnostico.md")
+
+
+def cmd_add_source(args: argparse.Namespace) -> None:
+    nueva = add_source_to_censo(
+        source_id=args.id,
+        nombre=args.nombre,
+        categoria=args.categoria,
+        url_base=args.url,
+        url_arriendo_rm=args.url_arriendo or args.url,
+        instagram=args.instagram,
+        cobertura=args.cobertura,
+        notas=args.notas,
+        estado_censo=args.estado,
+    )
+    print(f"Fuente agregada al censo como '{nueva['estado_censo']}': {nueva['id']} ({nueva['nombre']})")
+    print("Siguiente paso sugerido: ejecuta 'python src/main.py census-check' para diagnosticarla.")
+
+
+def cmd_discover_guide(_args: argparse.Namespace) -> None:
+    censo = load_censo()
+    desc = censo.get("descubrimiento", {})
+    print("=== GUÍA DE DESCUBRIMIENTO DE NUEVAS FUENTES RM ===\n")
+    print("1. Directorios gremiales:")
+    for d in desc.get("directorios_gremiales", []):
+        print(f"   - {d['nombre']}: {d['url']}")
+        print(f"     Uso: {d.get('uso', '')}")
+    print("\n2. Hashtags recomendados en Instagram:")
+    print("   " + "  ".join(desc.get("hashtags_instagram", [])))
+    print("\n3. Consultas de búsqueda sugeridas (Google):")
+    for q in desc.get("consultas_busqueda_web", []):
+        print(f"   - {q}")
+    print("\nPara registrar una fuente nueva encontrada:")
+    print('   python src/main.py add-source --id nueva_corredora --nombre "Nombre" --categoria boutique_influencer --url "https://..." --instagram "@cuenta"')
+
+
+def cmd_add_url(args: argparse.Namespace) -> None:
+    meta = {} if args.no_fetch else try_fetch_url_metadata(args.url)
+    fuente_id = args.fuente or infer_source_id_from_url(args.url)
+    entry = {
+        "url": args.url,
+        "titulo": args.titulo or meta.get("titulo") or f"Propiedad desde {fuente_id}",
+        "fuente": fuente_id,
+        "tipo_propiedad": args.tipo or meta.get("tipo_propiedad") or "",
+        "comuna": args.comuna or meta.get("comuna") or "",
+        "direccion": args.direccion or "",
+        "precio": args.precio or meta.get("precio") or "",
+        "gastos_comunes": args.gc or "",
+        "dormitorios": args.dorms if args.dorms is not None else meta.get("dormitorios", ""),
+        "banos": args.banos if args.banos is not None else "",
+        "m2_utiles": args.m2 if args.m2 is not None else meta.get("m2_utiles", ""),
+        "estacionamientos": args.estac if args.estac is not None else "",
+        "bodega": args.bodega or "",
+        "lat": args.lat or "",
+        "lon": args.lon or "",
+        "publicador": args.publicador or "",
+        "notas": args.notas or "",
+    }
+    csv_path = append_manual_entry(entry)
+    print(f"Propiedad agregada a la bandeja asistida: {csv_path}")
+    print(f"  Título: {entry['titulo']} | Comuna: {entry['comuna'] or '?'} | Precio: {entry['precio'] or '?'}")
+    if args.run:
+        res = run_pipeline(offline=True)
+        print(f"Tablero y Excel actualizados (nuevas: {res['nuevas']}, cambios precio: {res['cambios_precio']}).")
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    print("Iniciando flujo recurrente de búsqueda de propiedades RM...")
+    res = run_pipeline(offline=args.offline)
+    print(f"\n=== RESUMEN CORRIDA #{res['corrida_id']} ===")
+    print(f"UF usada          : ${res['uf_usada']:,.0f} CLP ({res['uf_origen']})".replace(",", "."))
+    print(f"Procesadas        : {res['total_procesadas']}")
+    print(f"Nuevas            : {res['nuevas']}")
+    print(f"Cambios de precio : {res['cambios_precio']}")
+    print(f"Posibles bajas    : {res['bajas']}")
+    if res["errores"]:
+        print(f"Advertencias ({len(res['errores'])}):")
+        for e in res["errores"]:
+            print(f"  - {e}")
+    print("\nSalidas actualizadas:")
+    for k, v in res["outputs"].items():
+        print(f"  - {k}: {v}")
+
+
+def cmd_export(_args: argparse.Namespace) -> None:
+    ensure_directories()
+    perfil = load_perfil()
+    censo = load_censo()
+    with PropertyDB(DB_PATH) as db:
+        db.sync_fuentes(censo.get("fuentes", []))
+        outputs = rebuild_outputs(db, perfil, censo)
+    print("Salidas regeneradas:")
+    for k, v in outputs.items():
+        print(f"  - {k}: {v}")
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    ensure_directories()
+    perfil = load_perfil()
+    censo = load_censo()
+    with PropertyDB(DB_PATH) as db:
+        db.sync_fuentes(censo.get("fuentes", []))
+        rebuild_outputs(db, perfil, censo)
+    serve_dashboard(host=args.host, port=args.port)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="busqueda-propiedades-rm",
+        description="Sistema híbrido y repetible de búsqueda de arriendos en la Región Metropolitana.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_check = sub.add_parser("census-check", help="Diagnostica técnicamente las fuentes del censo RM.")
+    p_check.add_argument("--no-update", action="store_true", help="No sobrescribir metodo_extraccion en YAML.")
+    p_check.set_defaults(func=cmd_census_check)
+
+    p_src = sub.add_parser("add-source", help="Agrega una nueva fuente descubierta al censo.")
+    p_src.add_argument("--id", required=True, help="Identificador único en snake_case.")
+    p_src.add_argument("--nombre", required=True, help="Nombre visible de la fuente.")
+    p_src.add_argument(
+        "--categoria",
+        required=True,
+        choices=["concentrador", "proptech", "corredora_tradicional", "boutique_influencer", "clasificados_particulares"],
+    )
+    p_src.add_argument("--url", required=True, help="URL principal o de arriendos.")
+    p_src.add_argument("--url-arriendo", dest="url_arriendo", help="URL directa de arriendos RM.")
+    p_src.add_argument("--instagram", help="Usuario de Instagram (ej. @cuenta).")
+    p_src.add_argument("--cobertura", default="Región Metropolitana")
+    p_src.add_argument("--notas", default="")
+    p_src.add_argument("--estado", default="candidata", choices=["candidata", "activa", "pausada"])
+    p_src.set_defaults(func=cmd_add_source)
+
+    p_disc = sub.add_parser("discover-guide", help="Muestra semillas para descubrir nuevas fuentes RM.")
+    p_disc.set_defaults(func=cmd_discover_guide)
+
+    p_url = sub.add_parser("add-url", help="Agrega un aviso de una fuente asistida (IG, Portal Inmobiliario, etc.).")
+    p_url.add_argument("url", help="URL del aviso o publicación.")
+    p_url.add_argument("--titulo", help="Título del aviso.")
+    p_url.add_argument("--fuente", help="ID de la fuente (se infiere desde la URL si se omite).")
+    p_url.add_argument("--tipo", choices=["casa", "departamento", "desconocido"], help="Tipo de propiedad.")
+    p_url.add_argument("--comuna", help="Comuna (ej. Providencia, Ñuñoa / nunoa).")
+    p_url.add_argument("--direccion", help="Calle o sector referencial.")
+    p_url.add_argument("--precio", help="Precio arriendo (ej. 1050000 o '29 UF').")
+    p_url.add_argument("--gc", help="Gastos comunes en CLP (ej. 180000).")
+    p_url.add_argument("--dorms", type=int, help="Cantidad de dormitorios.")
+    p_url.add_argument("--banos", type=int, help="Cantidad de baños.")
+    p_url.add_argument("--m2", type=float, help="Superficie útil en m².")
+    p_url.add_argument("--estac", type=int, help="Cantidad de estacionamientos.")
+    p_url.add_argument("--bodega", choices=["si", "no"], help="Tiene bodega (si/no).")
+    p_url.add_argument("--lat", type=float, help="Latitud exacta si está disponible.")
+    p_url.add_argument("--lon", type=float, help="Longitud exacta si está disponible.")
+    p_url.add_argument("--publicador", help="Nombre de corredora o dueño.")
+    p_url.add_argument("--notas", help="Notas personales.")
+    p_url.add_argument("--no-fetch", action="store_true", help="No intentar leer metadatos online de la URL.")
+    p_url.add_argument("--run", action="store_true", help="Actualizar SQLite, tablero y Excel de inmediato.")
+    p_url.set_defaults(func=cmd_add_url)
+
+    p_run = sub.add_parser("run", help="Ejecuta el flujo recurrente completo de actualización.")
+    p_run.add_argument("--offline", action="store_true", help="Procesar solo bandeja local sin consultas web.")
+    p_run.set_defaults(func=cmd_run)
+
+    p_exp = sub.add_parser("export", help="Regenera dashboard.html, Excel y CSV desde SQLite.")
+    p_exp.set_defaults(func=cmd_export)
+
+    p_srv = sub.add_parser("serve", help="Levanta visor local interactivo conectado a SQLite.")
+    p_srv.add_argument("--host", default="127.0.0.1")
+    p_srv.add_argument("--port", type=int, default=8765)
+    p_srv.set_defaults(func=cmd_serve)
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

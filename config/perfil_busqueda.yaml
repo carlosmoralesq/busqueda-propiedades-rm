@@ -1,0 +1,65 @@
+# ==============================================================================
+# Perfil de Búsqueda de Propiedades - Región Metropolitana (Chile)
+# ==============================================================================
+# Regla de oro configurada:
+#   - El ÚNICO parámetro intransable es el PRECIO (siempre evaluado en CLP).
+#   - Para dormitorios, m² útiles, estacionamiento y bodega: si el aviso NO
+#     informa el dato, la propiedad SE INCLUYE IGUAL con una marca visual.
+#   - Las comunas prioritarias aparecen primero; el resto de la RM NO se descarta.
+
+operacion: arriendo
+region: "Región Metropolitana"
+moneda_visualizacion: "CLP"
+
+# Dos caminos separados con topes distintos (siempre en CLP)
+caminos:
+  casa:
+    activo: true
+    arriendo_max_clp: 1300000
+    gasto_comun_referencial_clp: 0        # En casas normalmente no aplica GC (si el aviso trae, se suma al total)
+    etiqueta: "Casa (máx. $1.300.000)"
+  departamento:
+    activo: true
+    arriendo_max_clp: 1100000
+    gasto_comun_referencial_clp: 200000   # Referencia si el aviso no indica gastos comunes
+    etiqueta: "Departamento (máx. $1.100.000 + ~$200.000 GC ref.)"
+
+# Si un aviso no especifica si es casa o departamento, usar el tope más amplio para no perderlo
+precio_max_tipo_desconocido_clp: 1300000
+
+# Priorización geográfica (NO se descartan otras comunas de la RM)
+comunas_prioritarias:
+  - "Providencia"
+  - "Ñuñoa"
+  - "Las Condes"
+  - "San Miguel"
+  - "La Reina"
+  - "Peñalolén"
+
+descartar_otras_comunas: false
+
+# Características deseadas (regla null-safe: incluir_si_falta_dato = true)
+caracteristicas:
+  dormitorios_min: 3
+  dormitorios_max: null           # Sin máximo
+  m2_utiles_min: 75
+  estacionamiento_requerido: true
+  bodega_requerida: true
+  incluir_si_falta_dato: true     # Si falta dormitorios/m2/estac/bodega, NO excluir
+
+# Exclusiones por texto evidente (solo casos claramente fuera de búsqueda)
+palabras_excluir_titulo:
+  - "arriendo por día"
+  - "arriendo diario"
+  - "arriendo por noche"
+  - "arriendo temporal por días"
+  - "solo oficina"
+  - "local comercial"
+  - "estacionamiento en arriendo"
+  - "bodega en arriendo"
+  - "pieza en arriendo"
+  - "habitación en arriendo"
+  - "habitacion en arriendo"
+
+# Valor UF de respaldo solo si falla la consulta en línea a mindicador.cl
+uf_fallback_clp: 38500

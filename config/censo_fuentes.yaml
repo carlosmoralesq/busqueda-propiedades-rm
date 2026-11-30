@@ -1,0 +1,295 @@
+fuentes:
+- id: portal_inmobiliario
+  nombre: Portal Inmobiliario (Mercado Libre)
+  categoria: concentrador
+  url_base: https://www.portalinmobiliario.com
+  url_arriendo_rm: https://www.portalinmobiliario.com/arriendo/propiedades-usadas/metropolitana
+  instagram: null
+  cobertura: Toda la RM (máximo volumen; particulares y corredoras)
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 1
+  notas: Mayor volumen de oferta RM. Suele tener protección anti-bot estricta; validar en diagnóstico.
+- id: toctoc
+  nombre: TOCTOC
+  categoria: concentrador
+  url_base: https://www.toctoc.com
+  url_arriendo_rm: https://www.toctoc.com/arriendo/departamento/metropolitana/providencia
+  instagram: '@toctoccom'
+  cobertura: Toda la RM (muy fuerte en geolocalización y datos de barrio)
+  estado_censo: activa
+  metodo_extraccion: auto_json_hidr
+  prioridad: 1
+  notas: Arquitectura moderna con datos de mapa y entorno.
+- id: chilepropiedades
+  nombre: Chilepropiedades
+  categoria: concentrador
+  url_base: https://chilepropiedades.cl
+  url_arriendo_rm: https://chilepropiedades.cl/propiedades/arriendo/casa/region-metropolitana-de-santiago-rm/0
+  instagram: null
+  cobertura: Toda la RM (gran variedad de corredoras y particulares)
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 1
+  notas: Estructura HTML tradicional; candidato principal para extracción automática limpia.
+- id: goplaceit
+  nombre: GoPlaceIt
+  categoria: concentrador
+  url_base: https://www.goplaceit.com
+  url_arriendo_rm: https://www.goplaceit.com/cl/mapa?tipo_operacion=2
+  instagram: null
+  cobertura: Toda la RM (fuerte búsqueda por polígonos y mapa)
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Agregador orientado a mapa; útil para validar geolocalización.
+- id: yapo
+  nombre: Yapo.cl
+  categoria: clasificados_particulares
+  url_base: https://www.yapo.cl
+  url_arriendo_rm: https://www.yapo.cl/region-metropolitana/arrendar
+  instagram: null
+  cobertura: Toda la RM (destaca en trato directo con dueños)
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Útil para arriendos directo dueño sin comisión. Verificar siempre autenticidad.
+- id: doomos
+  nombre: Doomos Chile
+  categoria: concentrador
+  url_base: https://www.doomos.cl
+  url_arriendo_rm: https://www.doomos.cl/arriendo/santiago
+  instagram: null
+  cobertura: RM y nacional
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Portal de clasificados tradicional; evaluar calidad y frescura de avisos.
+- id: mitula
+  nombre: Mitula Inmuebles
+  categoria: concentrador
+  url_base: https://casas.mitula.cl
+  url_arriendo_rm: https://casas.mitula.cl/arriendo-casas-santiago
+  instagram: null
+  cobertura: Metabuscador RM
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Metabuscador; puede traer duplicados de otros portales.
+- id: houm
+  nombre: Houm
+  categoria: proptech
+  url_base: https://houm.com/cl
+  url_arriendo_rm: https://houm.com/cl/arriendo-departamentos-region-metropolitana
+  instagram: '@houm_cl'
+  cobertura: Toda la RM (inventario propio verificado, sin aval)
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 1
+  notas: Propiedades verificadas y proceso digital.
+- id: assetplan
+  nombre: Assetplan
+  categoria: proptech
+  url_base: https://www.assetplan.cl
+  url_arriendo_rm: https://www.assetplan.cl/arriendo/departamento
+  instagram: '@assetplan_cl'
+  cobertura: Santiago (edificios de renta y departamentos administrados)
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 2
+  notas: Gran cartera propia de departamentos en RM (especialmente Ñuñoa, San Miguel, Providencia).
+- id: bluehome
+  nombre: Blue Home
+  categoria: proptech
+  url_base: https://www.bluehome.cl
+  url_arriendo_rm: https://www.bluehome.cl
+  instagram: '@bluehome.cl'
+  cobertura: Santiago (edificios multifamily sin comisión)
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Arriendos multifamily sin comisión; revisar disponibilidad de unidades 3D.
+- id: remax
+  nombre: RE/MAX Chile
+  categoria: corredora_tradicional
+  url_base: https://www.remax.cl
+  url_arriendo_rm: https://www.remax.cl/propiedades-en-arriendo
+  instagram: '@remaxchile'
+  cobertura: Toda la RM (red masiva de agentes)
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 1
+  notas: Alta rotación de casas y departamentos en comunas prioritarias.
+- id: fuenzalida
+  nombre: Fuenzalida Propiedades
+  categoria: corredora_tradicional
+  url_base: https://fuenzalida.com/fuenzalida/
+  url_arriendo_rm: https://fuenzalida.com/fuenzalida/propiedad/arriendo/
+  instagram: '@fuenzalidapropiedades'
+  cobertura: Toda la RM (muy fuerte en Providencia, Ñuñoa, Las Condes, La Reina)
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 1
+  notas: Una de las mayores carteras tradicionales de Santiago (HTML limpio rescatado).
+- id: procasa
+  nombre: Procasa
+  categoria: corredora_tradicional
+  url_base: https://www.procasa.cl
+  url_arriendo_rm: https://www.procasa.cl/arriendo
+  instagram: '@procasapropiedades'
+  cobertura: Toda la RM (red colaborativa de corredoras asociadas)
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Red asociativa con amplia oferta en sector oriente y pericentro.
+- id: century21
+  nombre: Century 21 Chile
+  categoria: corredora_tradicional
+  url_base: https://century21.cl
+  url_arriendo_rm: https://century21.cl/busqueda/operacion_renta
+  instagram: '@century21chile'
+  cobertura: Toda la RM
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Red internacional; evaluar API/HTML limpio.
+- id: engel_volkers
+  nombre: Engel & Völkers Chile
+  categoria: corredora_tradicional
+  url_base: https://www.engelvoelkers.com/cl/es
+  url_arriendo_rm: https://www.engelvoelkers.com/cl/es/inmuebles/res/alquiler/inmobiliario
+  instagram: '@engelvoelkerschile'
+  cobertura: Sector oriente RM (Las Condes, Providencia, La Reina, Ñuñoa)
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Segmento medio-alto y alto; útil para casas/deptos amplios en tope de presupuesto.
+- id: coldwell_banker
+  nombre: Coldwell Banker Chile
+  categoria: corredora_tradicional
+  url_base: https://www.coldwellbanker.cl
+  url_arriendo_rm: https://www.coldwellbanker.cl
+  instagram: '@coldwellbankerchile'
+  cobertura: Sector oriente RM
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Cartera residencial en Las Condes, Providencia, Ñuñoa y La Reina.
+- id: schumacher
+  nombre: Schumacher Propiedades
+  categoria: corredora_tradicional
+  url_base: https://www.schumacherpropiedades.cl
+  url_arriendo_rm: https://www.schumacherpropiedades.cl/arriendos.php
+  instagram: null
+  cobertura: Sector oriente y Santiago
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 2
+  notas: Corredora con fuerte cartera de administración de arriendos (HTML limpio).
+- id: corredores_integrados
+  nombre: Corredores Integrados Chile
+  categoria: concentrador
+  url_base: https://www.corredoresintegrados.cl
+  url_arriendo_rm: https://www.corredoresintegrados.cl
+  instagram: null
+  cobertura: Red colaborativa de corredoras tradicionales RM
+  estado_censo: candidata
+  metodo_extraccion: pendiente
+  prioridad: 2
+  notas: Descubierta durante el análisis de Schumacher; agrupa cartera compartida de corredoras chilenas.
+- id: la_casa_de_juana
+  nombre: La Casa de Juana
+  categoria: boutique_influencer
+  url_base: https://lacasadejuana.cl
+  url_arriendo_rm: https://lacasadejuana.cl/propiedades/?operacion=arriendo
+  instagram: '@lacasadejuana_propiedades'
+  cobertura: Providencia, Ñuñoa, La Reina, Las Condes, Peñalolén
+  estado_censo: activa
+  metodo_extraccion: auto_http
+  prioridad: 1
+  notas: Referente boutique en IG; publica su catálogo en web propia WordPress/HTML.
+- id: el_nido_propiedades
+  nombre: El Nido Propiedades
+  categoria: boutique_influencer
+  url_base: https://www.elnidopropiedades.cl
+  url_arriendo_rm: https://www.elnidopropiedades.cl/i_listing.asp?operation=rent
+  instagram: '@elnidopropiedades'
+  cobertura: Providencia, Ñuñoa, Las Condes, Peñalolén
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 1
+  notas: Calza exactamente con comunas prioritarias; web propia + Instagram.
+- id: mo_casas_boutique
+  nombre: Mo Casas Boutique
+  categoria: boutique_influencer
+  url_base: https://mocasasboutique.cl
+  url_arriendo_rm: https://mocasasboutique.cl/propiedades/
+  instagram: '@mocasasboutique'
+  cobertura: Ñuñoa, Las Condes, Providencia
+  estado_censo: activa
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Corredora boutique con catálogo visual y sitio web propio.
+- id: casa_seis
+  nombre: Casa Seis Propiedades
+  categoria: boutique_influencer
+  url_base: https://casaseis.cl
+  url_arriendo_rm: https://casaseis.cl/propiedades/
+  instagram: '@casaseis.cl'
+  cobertura: Sector oriente RM
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Propiedades curadas de diseño y barrio.
+- id: monstera_properties
+  nombre: Monstera Properties
+  categoria: boutique_influencer
+  url_base: https://monsteraproperties.cl
+  url_arriendo_rm: https://monsteraproperties.cl
+  instagram: '@monsteraproperties'
+  cobertura: Providencia, Las Condes, Vitacura
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 2
+  notas: Corredora boutique con foco visual en Instagram y web.
+- id: isabel_jara
+  nombre: Isabel Jara Propiedades
+  categoria: boutique_influencer
+  url_base: https://isabeljarapropiedades.cl
+  url_arriendo_rm: https://isabeljarapropiedades.cl/arriendo/
+  instagram: '@isabeljarapropiedades'
+  cobertura: Sector oriente RM
+  estado_censo: candidata
+  metodo_extraccion: asistido
+  prioridad: 3
+  notas: Casas y departamentos con arquitectura destacada.
+- id: bonta_propiedades
+  nombre: Bontá Propiedades
+  categoria: boutique_influencer
+  url_base: https://bontapropiedades.cl
+  url_arriendo_rm: https://bontapropiedades.cl/arriendo/
+  instagram: '@bontapropiedades'
+  cobertura: Sector oriente RM
+  estado_censo: candidata
+  metodo_extraccion: auto_http
+  prioridad: 3
+  notas: Cartera acotada de administración y arriendo.
+descubrimiento:
+  directorios_gremiales:
+  - nombre: ACOP / COPROCHI (Directorio de corredores certificados)
+    url: https://www.acop.cl
+    uso: Descubrir corredoras formales especializadas por comuna (ej. San Miguel, La Reina, Peñalolén).
+  hashtags_instagram:
+  - '#ArriendoProvidencia'
+  - '#ArriendoNunoa'
+  - '#ArriendoLaReina'
+  - '#ArriendoSanMiguel'
+  - '#ArriendoPenalolen'
+  - '#ArriendoLasCondes'
+  - '#CorredoraBoutiqueSantiago'
+  - '#CasasEnArriendoSantiago'
+  consultas_busqueda_web:
+  - corredora de propiedades "San Miguel" arriendo departamento casa 3 dormitorios
+  - corredora de propiedades "Peñalolén" OR "La Reina" arriendo casa
+  - corredora boutique propiedades santiago instagram arriendo
+  - arriendo directo dueño santiago chile portal

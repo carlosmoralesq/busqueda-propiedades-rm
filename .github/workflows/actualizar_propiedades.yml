@@ -1,0 +1,76 @@
+name: Actualizar Propiedades RM y Publicar Visor
+
+on:
+  schedule:
+    # Dos veces al día: 12:00 UTC (~09:00 Chile) y 22:00 UTC (~19:00 Chile)
+    - cron: '0 12,22 * * *'
+  workflow_dispatch: {}
+  push:
+    branches: [ main ]
+    paths:
+      - 'config/**'
+      - 'data/inbox/**'
+      - 'src/**'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "propiedades-rm-pages"
+  cancel-in-progress: false
+
+jobs:
+  actualizar-y-publicar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Ejecutar búsqueda recurrente de propiedades RM
+        run: python src/main.py run
+
+      - name: Guardar historial actualizado (SQLite y salidas) en el repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/propiedades.db output/propiedades.xlsx output/propiedades.csv output/dashboard.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Actualización automática propiedades RM ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git push
+          else
+            echo "Sin cambios nuevos para commitear."
+          fi
+
+      - name: Preparar sitio web para GitHub Pages
+        run: |
+          mkdir -p _site
+          cp output/dashboard.html _site/index.html
+          cp output/propiedades.xlsx _site/propiedades.xlsx
+          cp output/propiedades.csv _site/propiedades.csv
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir artefacto de Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+      - name: Publicar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
