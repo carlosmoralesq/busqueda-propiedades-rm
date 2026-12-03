@@ -11,11 +11,12 @@ import httpx
 from bs4 import BeautifulSoup
 
 from ..normalizer import (
+    extract_gastos_comunes_from_text,
     normalize_comuna,
-    parse_clp_amount,
     parse_int_attribute,
     parse_m2_attribute,
     parse_price_text,
+    parse_publication_date_es,
     strip_accents_lower,
 )
 from .base import BaseConnector, RawListing
@@ -139,11 +140,9 @@ class ChilepropiedadesConnector(BaseConnector):
             if m2_utiles is None and tipo == "departamento":
                 m2_utiles = m2_totales
 
-        # Gastos comunes y bodega si se mencionan en descripción
-        gc = None
-        m_gc = re.search(r"gastos?\s*comunes?[^\d]{0,15}\$?\s*([\d\.]{5,9})", txt, re.IGNORECASE)
-        if m_gc:
-            gc = parse_clp_amount(m_gc.group(1))
+        # Gastos comunes, fecha de publicación y bodega si se mencionan en la tarjeta
+        gc = extract_gastos_comunes_from_text(txt)
+        fecha_pub = parse_publication_date_es(txt)
 
         blob_low = strip_accents_lower(txt)
         bodega = True if "bodega" in blob_low and "sin bodega" not in blob_low else (False if "sin bodega" in blob_low else None)
@@ -172,4 +171,5 @@ class ChilepropiedadesConnector(BaseConnector):
             bodega=bodega,
             imagen_url=img_url,
             descripcion_corta=txt[-260:],
+            fecha_publicacion=fecha_pub,
         )

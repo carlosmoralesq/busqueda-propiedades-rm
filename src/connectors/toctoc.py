@@ -11,9 +11,10 @@ import httpx
 from bs4 import BeautifulSoup
 
 from ..normalizer import (
+    date_from_hours_ago,
+    extract_gastos_comunes_from_text,
     normalize_comuna,
     normalize_property_type,
-    parse_clp_amount,
     parse_int_attribute,
     parse_m2_attribute,
     parse_price_text,
@@ -132,16 +133,14 @@ class TocTocConnector(BaseConnector):
         desc = (obj.get("description") or "").strip()
         blob_low = strip_accents_lower(f"{titulo} {desc}")
 
-        # Gastos comunes desde descripción si se mencionan
-        gc = None
-        m_gc = re.search(r"gastos?\s*comunes?[^\d]{0,20}\$?\s*([\d\.]{5,9})", desc, re.IGNORECASE)
-        if m_gc:
-            gc = parse_clp_amount(m_gc.group(1))
+        # Gastos comunes desde descripción (soporta GGCC, G.C., '180 mil', '$50.000', etc.)
+        gc = extract_gastos_comunes_from_text(desc)
+        fecha_pub = date_from_hours_ago(obj.get("horasPublicado"))
 
         # Estacionamiento y bodega (null-safe: solo asignar si aparece explícito)
         estac = None
         bodega = None
-        if "sin estacionamiento" in blob_low or "no tiene estacionamiento" in blob_low:
+        if any(k in blob_low for k in ("sin estacionamiento", "no tiene estacionamiento", "no incluye estacionamiento", "0 estacionamiento")):
             estac = 0
         else:
             m_e = re.search(r"\b(\d+)\s*estacionamiento", blob_low)
@@ -150,7 +149,7 @@ class TocTocConnector(BaseConnector):
             elif "estacionamiento" in blob_low and "estacionamiento de visitas" not in blob_low:
                 estac = 1
 
-        if "sin bodega" in blob_low or "no tiene bodega" in blob_low:
+        if any(k in blob_low for k in ("sin bodega", "no tiene bodega", "no incluye bodega", "0 bodega")):
             bodega = False
         elif "bodega" in blob_low:
             bodega = True
@@ -180,4 +179,5 @@ class TocTocConnector(BaseConnector):
             imagen_url=img,
             publicador=publicador,
             descripcion_corta=desc[:260] if desc else None,
+            fecha_publicacion=fecha_pub,
         )

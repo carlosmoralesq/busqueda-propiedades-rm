@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
 # Comunas de la Región Metropolitana con su nombre canónico y coordenadas referenciales (centro aproximado)
@@ -287,3 +288,129 @@ def build_google_maps_url(
         return f"https://www.google.com/maps/search/?api=1&query={quote_plus(query)}", "comuna"
 
     return None, "sin_ubicacion"
+
+
+def extract_gastos_comunes_from_text(text: str | None) -> int | None:
+    """
+    Extrae gastos comunes reales en CLP desde textos o fichas chilenas.
+    Soporta variantes: 'Gastos comunes desde $ 190.000', 'Gastos comunes | 0 CLP',
+    'GGCC: $160.000', 'G.C. 180 mil', 'sin gastos comunes', espacios no separables (\xa0).
+    """
+    if not text:
+        return None
+    clean = text.replace("\xa0", " ")
+    low = strip_accents_lower(clean)
+
+    # Casos explícitos de $0 / incluidos
+    if re.search(
+        r"(?:sin\s+gastos?\s*comunes?|gastos?\s*comunes?\s*(?:incluidos?|no\s+aplica|\$?\s*0\b|[:|]\s*0\s*clp))",
+        low,
+    ):
+        return 0
+
+    # Etiquetas comunes de gastos comunes en Chile
+    label_re = r"(?:gastos?\s*comunes?|g\.?\s*c\.?|gg\.?\s*cc\.?)"
+    pattern = re.compile(
+        rf"{label_re}\s*(?:aprox\.?|aproximados?|desde|estimados?|mensuales?)?\s*[:|\-]?\s*(?:aprox\.?\s*)?(?:desde\s*)?(?:\$|clp)?\s*(\d{{1,3}}(?:[.\s]\d{{3}})+|\d{{2,7}})\s*(mil|clp)?",
+        re.IGNORECASE,
+    )
+    for m in pattern.finditer(clean):
+        num_raw = re.sub(r"[^\d]", "", m.group(1))
+        if not num_raw:
+            continue
+        val = int(num_raw)
+        unit = (m.group(2) or "").lower()
+        if unit == "mil" and val < 2000:
+            val *= 1000
+        if val == 0:
+            return 0
+        # Rango razonable de gastos comunes en Chile ($10.000 a $1.200.000 CLP)
+        if 10000 <= val <= 1200000:
+            return val
+    return None
+
+
+def parse_publication_date_es(text: str | None, reference_date: date | None = None) -> str | None:
+    """
+    Extrae fecha de publicación en formato ISO 'YYYY-MM-DD' desde fechas exactas o relativas en español.
+    Ejemplos:
+      'Publicado hace 3 días' -> YYYY-MM-DD
+      'Publicado hace 1 mes'  -> YYYY-MM-DD
+      'Publicado: | 28/11/2026' -> '2026-11-28'
+      'Publicado hoy' / 'Publicado ayer'
+    """
+    if not text:
+        return None
+    ref = reference_date or date.today()
+    clean = text.replace("\xa0", " ")
+    low = strip_accents_lower(clean)
+
+    # 1. Fecha explícita junto a 'publicado' (DD/MM/YYYY o DD-MM-YYYY)
+    m_pub_dmy = re.search(r"publicad[oa]\s*[:|]?\s*\|?\s*(\d{1,2})[/-](\d{1,2})[/-](20\d{2})", low)
+    if m_pub_dmy:
+        d, mo, y = int(m_pub_dmy.group(1)), int(m_pub_dmy.group(2)), int(m_pub_dmy.group(3))
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            pass
+
+    # 2. Fecha ISO explícita junto a 'publicado'
+    m_iso = re.search(r"publicad[oa][^\d]{0,12}(20\d{2})-(\d{2})-(\d{2})", low)
+    if m_iso:
+        try:
+            return date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).isoformat()
+        except ValueError:
+            pass
+
+    # 3. Fechas relativas: 'publicado hoy' / 'publicado ayer' / 'publicado hace N dias/semanas/meses/anos/horas'
+    if re.search(r"publicad[oa]\s+hoy\b", low):
+        return ref.isoformat()
+    if re.search(r"publicad[oa]\s+ayer\b", low):
+        return (ref - timedelta(days=1)).isoformat()
+
+    m_rel = re.search(
+        r"publicad[oa]\s+hace\s+(?:mas\s+de\s+)?(\d+|un|una)\s+(hora|horas|dia|dias|semana|semanas|mes|meses|ano|anos)",
+        low,
+    )
+    if m_rel:
+        qty_raw = m_rel.group(1)
+        qty = 1 if qty_raw in ("un", "una") else int(qty_raw)
+        unit = m_rel.group(2)
+        if unit.startswith("hora"):
+            return (ref - timedelta(days=qty // 24)).isoformat()
+        if unit.startswith("dia"):
+            return (ref - timedelta(days=qty)).isoformat()
+        if unit.startswith("semana"):
+            return (ref - timedelta(days=qty * 7)).isoformat()
+        if unit.startswith("mes"):
+            return (ref - timedelta(days=qty * 30)).isoformat()
+        if unit.startswith("ano"):
+            return (ref - timedelta(days=qty * 365)).isoformat()
+
+    # 4. Fecha suelta DD/MM/YYYY al inicio de tarjeta (ej. Chilepropiedades: "Destacado | 29/11/2026 |")
+    m_any = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\b", clean)
+    if m_any:
+        d, mo, y = int(m_any.group(1)), int(m_any.group(2)), int(m_any.group(3))
+        try:
+            dt = date(y, mo, d)
+            if date(2020, 1, 1) <= dt <= ref + timedelta(days=2):
+                return dt.isoformat()
+        except ValueError:
+            pass
+
+    return None
+
+
+def date_from_hours_ago(hours: float | int | None, reference_dt: datetime | None = None) -> str | None:
+    """Convierte horasPublicado (ej. TOCTOC) en fecha ISO 'YYYY-MM-DD'."""
+    if hours is None:
+        return None
+    try:
+        h = float(hours)
+        if h < 0 or h > 24 * 365 * 5:
+            return None
+        ref = reference_dt or datetime.now()
+        return (ref - timedelta(hours=h)).date().isoformat()
+    except (TypeError, ValueError):
+        return None
+

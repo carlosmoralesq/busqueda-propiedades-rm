@@ -105,6 +105,12 @@ def cmd_run(args: argparse.Namespace) -> None:
     print(f"Nuevas            : {res['nuevas']}")
     print(f"Cambios de precio : {res['cambios_precio']}")
     print(f"Posibles bajas    : {res['bajas']}")
+    enr = res.get("enriquecimiento") or {}
+    if enr.get("evaluadas"):
+        print(
+            f"Fichas verificadas: {enr['evaluadas']} "
+            f"(GC reales: {enr['gc_encontrados']}, fechas: {enr['fechas_encontradas']}, coords exactas: {enr['coords_encontradas']})"
+        )
     if res["errores"]:
         print(f"Advertencias ({len(res['errores'])}):")
         for e in res["errores"]:

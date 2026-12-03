@@ -1,4 +1,4 @@
-"""Generador de visor web local (output/dashboard.html) con mapa interactivo Leaflet y Google Maps."""
+"""Generador de visor web (output/dashboard.html) en tema claro con mapa OpenStreetMap, filtro fuente y fecha de publicación."""
 
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ def generate_dashboard_html(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ultima_corrida_id = ultima_corrida.get("id") if ultima_corrida else None
 
-    # Enriquecer propiedades con coordenadas para mapa (exactas o referenciales por comuna)
     enriched_props = []
     for p in propiedades:
         item = dict(p)
@@ -76,17 +75,20 @@ def generate_dashboard_html(
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     :root {{
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface-2: #273549;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --green: #10b981;
-      --amber: #f59e0b;
-      --red: #ef4444;
-      --purple: #a78bfa;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --green: #059669;
+      --amber: #d97706;
+      --red: #dc2626;
+      --purple: #7c3aed;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
     }}
     * {{ box-sizing: border-box; }}
     body {{
@@ -97,17 +99,18 @@ def generate_dashboard_html(
       line-height: 1.45;
     }}
     header {{
-      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-strong);
       padding: 18px 24px;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
+      box-shadow: var(--shadow);
     }}
-    header h1 {{ margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }}
-    .meta-bar {{ font-size: 0.85rem; color: var(--muted); }}
+    header h1 {{ margin: 0; font-size: 1.38rem; letter-spacing: -0.02em; color: var(--text); }}
+    .meta-bar {{ font-size: 0.86rem; color: var(--muted); }}
     .container {{ max-width: 1440px; margin: 0 auto; padding: 18px 24px 48px; }}
     .kpis {{
       display: grid;
@@ -119,32 +122,35 @@ def generate_dashboard_html(
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px 14px;
+      padding: 13px 15px;
+      box-shadow: var(--shadow);
     }}
-    .kpi .label {{ font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }}
-    .kpi .val {{ font-size: 1.45rem; font-weight: 700; margin-top: 2px; }}
+    .kpi .label {{ font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }}
+    .kpi .val {{ font-size: 1.5rem; font-weight: 800; margin-top: 2px; color: var(--text); }}
     .kpi .sub {{ font-size: 0.78rem; color: var(--muted); }}
     .tabs {{
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-strong);
       margin-bottom: 16px;
       padding-bottom: 10px;
     }}
     .tab-btn {{
       background: var(--surface);
       color: var(--muted);
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       padding: 8px 16px;
       border-radius: 8px;
       cursor: pointer;
       font-weight: 600;
       font-size: 0.9rem;
+      transition: all 0.15s;
     }}
+    .tab-btn:hover {{ background: var(--surface-2); color: var(--text); }}
     .tab-btn.active {{
       background: var(--accent);
-      color: #0b1120;
+      color: #ffffff;
       border-color: var(--accent);
     }}
     .tab-panel {{ display: none; }}
@@ -159,21 +165,23 @@ def generate_dashboard_html(
       gap: 12px;
       align-items: flex-end;
       margin-bottom: 16px;
+      box-shadow: var(--shadow);
     }}
-    .filter-group {{ display: flex; flex-direction: column; gap: 4px; min-width: 145px; }}
-    .filter-group label {{ font-size: 0.76rem; color: var(--muted); }}
+    .filter-group {{ display: flex; flex-direction: column; gap: 4px; min-width: 150px; }}
+    .filter-group label {{ font-size: 0.76rem; color: var(--muted); font-weight: 600; }}
     input, select, textarea {{
-      background: var(--bg);
+      background: #ffffff;
       color: var(--text);
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       border-radius: 6px;
       padding: 7px 10px;
       font-size: 0.88rem;
     }}
-    .check-inline {{ display: flex; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 0.88rem; cursor: pointer; }}
+    input:focus, select:focus {{ outline: 2px solid rgba(2, 132, 199, 0.25); border-color: var(--accent); }}
+    .check-inline {{ display: flex; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 0.88rem; color: var(--text); cursor: pointer; }}
     .cards {{
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(365px, 1fr));
       gap: 14px;
     }}
     .card {{
@@ -184,62 +192,77 @@ def generate_dashboard_html(
       display: flex;
       flex-direction: column;
       gap: 10px;
-      transition: border-color 0.15s;
+      box-shadow: var(--shadow);
+      transition: border-color 0.15s, box-shadow 0.15s;
     }}
+    .card:hover {{ border-color: var(--border-strong); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); }}
     .card.prioritaria {{ border-left: 4px solid var(--green); }}
-    .card.nueva {{ box-shadow: 0 0 0 1px var(--amber); }}
-    .card.descartada {{ opacity: 0.55; }}
+    .card.nueva {{ box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.45); }}
+    .card.descartada {{ opacity: 0.58; background: #f8fafc; }}
     .card-top {{ display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }}
     .badges {{ display: flex; flex-wrap: wrap; gap: 5px; }}
     .badge {{
       font-size: 0.72rem;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       font-weight: 600;
-      background: var(--surface-2);
-      color: var(--text);
+      background: #e2e8f0;
+      color: #334155;
     }}
-    .b-prio {{ background: rgba(16,185,129,0.2); color: #6ee7b7; }}
-    .b-new {{ background: rgba(245,158,11,0.25); color: #fcd34d; }}
-    .b-casa {{ background: rgba(167,139,250,0.2); color: #c4b5fd; }}
-    .b-depto {{ background: rgba(56,189,248,0.2); color: #7dd3fc; }}
-    .b-warn {{ background: rgba(245,158,11,0.18); color: #fdba74; }}
-    .b-drop {{ background: rgba(16,185,129,0.28); color: #34d399; }}
-    .b-err {{ background: rgba(239,68,68,0.22); color: #fca5a5; }}
+    .b-prio {{ background: #dcfce7; color: #166534; }}
+    .b-new {{ background: #fef3c7; color: #92400e; }}
+    .b-casa {{ background: #ede9fe; color: #5b21b6; }}
+    .b-depto {{ background: #e0f2fe; color: #075985; }}
+    .b-warn {{ background: #ffedd5; color: #9a3412; }}
+    .b-drop {{ background: #d1fae5; color: #065f46; }}
+    .b-err {{ background: #fee2e2; color: #991b1b; }}
+    .b-ok {{ background: #ecfeff; color: #155e75; }}
     .title {{ font-size: 1rem; font-weight: 700; margin: 0; color: var(--text); }}
     .price-box {{
-      background: rgba(15,23,42,0.55);
+      background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 9px 11px;
+      padding: 10px 12px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 6px;
     }}
-    .price-main {{ font-size: 1.2rem; font-weight: 800; color: #38bdf8; }}
+    .price-main {{ font-size: 1.24rem; font-weight: 800; color: var(--accent); }}
     .price-sub {{ font-size: 0.8rem; color: var(--muted); }}
-    .price-total {{ font-size: 0.9rem; font-weight: 700; color: #f8fafc; }}
-    .specs {{ display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.84rem; color: #cbd5e1; }}
-    .spec-missing {{ color: var(--amber); font-style: italic; }}
+    .price-total {{ font-size: 0.88rem; font-weight: 600; color: var(--text); }}
+    .specs {{ display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.84rem; color: #334155; }}
+    .spec-missing {{ color: #b45309; font-style: italic; }}
+    .meta-row {{
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }}
+    .pub-date {{ font-weight: 600; color: #334155; }}
     .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; }}
     .btn {{
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 6px 11px;
+      padding: 6px 12px;
       border-radius: 7px;
       text-decoration: none;
       font-size: 0.82rem;
       font-weight: 600;
-      border: 1px solid var(--border);
+      border: 1px solid var(--border-strong);
       background: var(--surface-2);
       color: var(--text);
       cursor: pointer;
     }}
-    .btn-primary {{ background: var(--accent); color: #0b1120; border-color: var(--accent); }}
-    .btn-maps {{ background: rgba(16,185,129,0.18); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }}
+    .btn:hover {{ background: #e2e8f0; }}
+    .btn-primary {{ background: var(--accent); color: #ffffff; border-color: var(--accent); }}
+    .btn-primary:hover {{ background: var(--accent-hover); }}
+    .btn-maps {{ background: #ecfdf5; color: #065f46; border-color: #6ee7b7; }}
+    .btn-maps:hover {{ background: #d1fae5; }}
     .user-ctrl {{
       display: flex;
       gap: 6px;
@@ -252,37 +275,38 @@ def generate_dashboard_html(
       height: 620px;
       width: 100%;
       border-radius: 12px;
-      border: 1px solid var(--border);
-      background: #1e293b;
+      border: 1px solid var(--border-strong);
+      background: #e2e8f0;
     }}
     .map-legend {{
       display: flex;
       gap: 16px;
       flex-wrap: wrap;
       margin-bottom: 10px;
-      font-size: 0.85rem;
+      font-size: 0.86rem;
       color: var(--muted);
     }}
-    table {{ width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 10px; overflow: hidden; }}
+    table {{ width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); }}
     th, td {{ padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; font-size: 0.86rem; }}
-    th {{ background: var(--surface-2); color: var(--muted); font-weight: 600; }}
+    th {{ background: var(--surface-2); color: var(--muted); font-weight: 700; }}
     .grid-2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }}
-    .panel-box {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }}
-    .panel-box h3 {{ margin: 0 0 10px; font-size: 1rem; }}
+    .panel-box {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; box-shadow: var(--shadow); }}
+    .panel-box h3 {{ margin: 0 0 10px; font-size: 1rem; color: var(--text); }}
     .link-pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }}
     .pill {{
       font-size: 0.8rem;
       padding: 5px 10px;
       border-radius: 6px;
-      background: var(--bg);
-      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
       color: var(--accent);
       text-decoration: none;
+      font-weight: 600;
     }}
-    .pill:hover {{ border-color: var(--accent); }}
+    .pill:hover {{ border-color: var(--accent); background: #e0f2fe; }}
     .empty-state {{
       background: var(--surface);
-      border: 1px dashed var(--border);
+      border: 1px dashed var(--border-strong);
       border-radius: 12px;
       padding: 28px;
       text-align: center;
@@ -293,13 +317,15 @@ def generate_dashboard_html(
       bottom: 20px;
       right: 20px;
       background: var(--green);
-      color: #06281e;
+      color: #ffffff;
       padding: 10px 16px;
       border-radius: 8px;
       font-weight: 700;
       display: none;
       z-index: 9999;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     }}
+    code {{ background: #e2e8f0; padding: 1px 5px; border-radius: 4px; font-size: 0.84em; color: #0f172a; }}
   </style>
 </head>
 <body>
@@ -348,6 +374,20 @@ def generate_dashboard_html(
           <select id="fComuna"><option value="all">Todas las comunas RM</option></select>
         </div>
         <div class="filter-group">
+          <label>Fuente</label>
+          <select id="fFuente"><option value="all">Todas las fuentes</option></select>
+        </div>
+        <div class="filter-group">
+          <label>Ordenar por</label>
+          <select id="fOrden">
+            <option value="precio_prio">Prioridad comunas + Menor a mayor precio</option>
+            <option value="precio_asc">Menor a mayor precio (todas las comunas)</option>
+            <option value="fecha_desc">Fecha publicación (más recientes primero)</option>
+            <option value="fecha_prio">Prioridad comunas + Más recientes primero</option>
+            <option value="m2_desc">Mayor superficie (m²)</option>
+          </select>
+        </div>
+        <div class="filter-group">
           <label>Estado seguimiento</label>
           <select id="fEstado">
             <option value="activas">Activas (ocultar descartadas)</option>
@@ -359,19 +399,19 @@ def generate_dashboard_html(
             <option value="descartada">Descartadas</option>
           </select>
         </div>
-        <div class="filter-group">
+        <div class="filter-group" style="min-width:130px;">
           <label>Arriendo máx. (CLP)</label>
           <input type="number" id="fPrecioMax" placeholder="Ej. 1100000" step="50000" />
         </div>
-        <div class="filter-group" style="flex:1; min-width: 190px;">
-          <label>Buscar texto / calle / fuente</label>
+        <div class="filter-group" style="flex:1; min-width: 180px;">
+          <label>Buscar texto / calle / sector</label>
           <input type="text" id="fTexto" placeholder="Ej. Ñuñoa, metro, patio..." />
         </div>
         <label class="check-inline"><input type="checkbox" id="fSoloPrio" /> Solo 6 comunas prioritarias</label>
         <label class="check-inline"><input type="checkbox" id="fSoloNuevas" /> Solo novedades</label>
         <label class="check-inline"><input type="checkbox" id="fMostrarFuera" /> Ver fuera de filtro</label>
       </div>
-      <div id="propsCount" style="margin-bottom:10px; color:var(--muted); font-size:0.88rem;"></div>
+      <div id="propsCount" style="margin-bottom:10px; color:var(--muted); font-size:0.88rem; font-weight:500;"></div>
       <div class="cards" id="cardsContainer"></div>
     </section>
 
@@ -390,7 +430,7 @@ def generate_dashboard_html(
       <div class="panel-box" style="margin-bottom:14px;">
         <h3>1. Búsquedas Pre-filtradas en 1 Clic (Fuentes Asistidas por Comuna Prioritaria)</h3>
         <p style="margin:0 0 12px; color:var(--muted); font-size:0.86rem;">
-          Si encuentras una buena propiedad en Portal Inmobiliario, TOCTOC, Houm, Yapo o Instagram, agrégala al sistema con:<br/>
+          Si encuentras una buena propiedad en Instagram, Houm, Yapo u otro portal, puedes agregarla en <code>data/inbox/manual.csv</code> (incluso directo en GitHub) o por consola con:<br/>
           <code>.\\.venv\\Scripts\\python.exe src/main.py add-url "URL_DEL_AVISO" --precio 1050000 --comuna "Ñuñoa" --tipo departamento --dorms 3</code>
         </p>
         <div class="grid-2" id="assistedComunas"></div>
@@ -434,7 +474,7 @@ def generate_dashboard_html(
     </section>
   </div>
 
-  <div class="toast" id="toast">Guardado en SQLite</div>
+  <div class="toast" id="toast">Guardado</div>
 
   <script>
     const DATA = {data_json};
@@ -468,11 +508,26 @@ def generate_dashboard_html(
 
     const fmtCLP = (n) => (n === null || n === undefined) ? 'Sin precio' : '$' + Math.round(n).toLocaleString('es-CL');
 
+    function fmtDateCL(isoStr) {{
+      if (!isoStr) return '';
+      const d = isoStr.slice(0, 10).split('-');
+      if (d.length !== 3) return isoStr;
+      return `${{d[2]}}/${{d[1]}}/${{d[0]}}`;
+    }}
+
+    function effectivePubDate(p) {{
+      return p.fecha_publicacion || (p.primera_vez_vista ? p.primera_vez_vista.slice(0, 10) : '1970-01-01');
+    }}
+
+    function effectiveTotalPrice(p) {{
+      return p.costo_total_estimado_clp ?? p.precio_clp ?? 999999999;
+    }}
+
     function showToast(msg, ok = true) {{
       const el = document.getElementById('toast');
       el.textContent = msg;
-      el.style.background = ok ? '#10b981' : '#ef4444';
-      el.style.color = ok ? '#06281e' : '#ffffff';
+      el.style.background = ok ? '#059669' : '#dc2626';
+      el.style.color = '#ffffff';
       el.style.display = 'block';
       setTimeout(() => el.style.display = 'none', 2200);
     }}
@@ -487,14 +542,14 @@ def generate_dashboard_html(
       const deptos = okProps.filter(p => p.tipo_propiedad === 'departamento').length;
       const prio = okProps.filter(p => p.es_comuna_prioritaria).length;
       const nuevas = okProps.filter(p => p.es_nueva_corrida).length;
-      const bajadas = okProps.filter(p => (p.cambio_precio_reciente_clp || 0) < 0).length;
+      const gcReales = okProps.filter(p => p.gastos_comunes_clp !== null && p.gastos_comunes_clp !== undefined).length;
 
       const kpis = [
         {{ label: 'Propiedades en perfil', val: okProps.length, sub: `${{prio}} en tus 6 comunas prioritarias` }},
         {{ label: 'Camino Casas', val: casas, sub: 'Tope máx. $1.300.000 CLP' }},
         {{ label: 'Camino Deptos', val: deptos, sub: 'Tope máx. $1.100.000 CLP' }},
         {{ label: 'Novedades última corrida', val: nuevas, sub: 'Vistas por primera vez' }},
-        {{ label: 'Bajadas de precio', val: bajadas, sub: 'Detectadas vs. corrida anterior' }},
+        {{ label: 'Con Gasto Común real', val: gcReales, sub: 'Extraído desde ficha o aviso' }},
         {{ label: 'Fuentes en censo', val: DATA.fuentes.length, sub: 'Concentradores, corredoras y boutique' }},
       ];
       document.getElementById('kpis').innerHTML = kpis.map(k => `
@@ -508,18 +563,40 @@ def generate_dashboard_html(
       // Poblar dropdown comunas
       const comunasSet = new Set(DATA.comunas_prioritarias);
       DATA.propiedades.forEach(p => {{ if (p.comuna) comunasSet.add(p.comuna); }});
-      const sel = document.getElementById('fComuna');
+      const selCom = document.getElementById('fComuna');
       Array.from(comunasSet).forEach(c => {{
         const opt = document.createElement('option');
         opt.value = c;
         opt.textContent = DATA.comunas_prioritarias.includes(c) ? `★ ${{c}}` : c;
-        sel.appendChild(opt);
+        selCom.appendChild(opt);
       }});
+
+      // Poblar dropdown fuentes con conteo de propiedades que cumplen perfil
+      const fuenteCounts = {{}};
+      const fuenteNames = {{}};
+      DATA.propiedades.forEach(p => {{
+        const fid = p.fuente_id;
+        fuenteNames[fid] = p.fuente_nombre || fid;
+        if (!fuenteCounts[fid]) fuenteCounts[fid] = {{ ok: 0, total: 0 }};
+        fuenteCounts[fid].total += 1;
+        if (p.cumple_perfil) fuenteCounts[fid].ok += 1;
+      }});
+      const selF = document.getElementById('fFuente');
+      Object.keys(fuenteCounts)
+        .sort((a, b) => fuenteCounts[b].ok - fuenteCounts[a].ok || fuenteNames[a].localeCompare(fuenteNames[b]))
+        .forEach(fid => {{
+          const opt = document.createElement('option');
+          opt.value = fid;
+          opt.textContent = `${{fuenteNames[fid]}} (${{fuenteCounts[fid].ok}} en perfil)`;
+          selF.appendChild(opt);
+        }});
     }}
 
     function getFilteredProperties() {{
       const tipo = document.getElementById('fTipo').value;
       const comuna = document.getElementById('fComuna').value;
+      const fuente = document.getElementById('fFuente').value;
+      const orden = document.getElementById('fOrden').value;
       const estado = document.getElementById('fEstado').value;
       const pMax = parseInt(document.getElementById('fPrecioMax').value || '0', 10);
       const texto = (document.getElementById('fTexto').value || '').trim().toLowerCase();
@@ -527,10 +604,11 @@ def generate_dashboard_html(
       const soloNuevas = document.getElementById('fSoloNuevas').checked;
       const mostrarFuera = document.getElementById('fMostrarFuera').checked;
 
-      return DATA.propiedades.filter(p => {{
+      const filtered = DATA.propiedades.filter(p => {{
         if (!mostrarFuera && !p.cumple_perfil) return false;
         if (tipo !== 'all' && p.tipo_propiedad !== tipo) return false;
         if (comuna !== 'all' && p.comuna !== comuna) return false;
+        if (fuente !== 'all' && p.fuente_id !== fuente) return false;
         if (soloPrio && !p.es_comuna_prioritaria) return false;
         if (soloNuevas && !p.es_nueva_corrida) return false;
         if (estado === 'activas' && p.estado_usuario === 'descartada') return false;
@@ -542,15 +620,49 @@ def generate_dashboard_html(
         }}
         return true;
       }});
+
+      filtered.sort((a, b) => {{
+        // Siempre mostrar primero los que cumplen perfil si 'Ver fuera de filtro' está activo
+        if (a.cumple_perfil !== b.cumple_perfil) return b.cumple_perfil - a.cumple_perfil;
+
+        if (orden === 'precio_asc') {{
+          return effectiveTotalPrice(a) - effectiveTotalPrice(b);
+        }}
+        if (orden === 'fecha_desc') {{
+          const hasA = a.fecha_publicacion ? 1 : 0;
+          const hasB = b.fecha_publicacion ? 1 : 0;
+          if (hasA !== hasB) return hasB - hasA;
+          const cmp = effectivePubDate(b).localeCompare(effectivePubDate(a));
+          return cmp !== 0 ? cmp : (effectiveTotalPrice(a) - effectiveTotalPrice(b));
+        }}
+        if (orden === 'fecha_prio') {{
+          if (a.es_comuna_prioritaria !== b.es_comuna_prioritaria) return b.es_comuna_prioritaria - a.es_comuna_prioritaria;
+          const hasA = a.fecha_publicacion ? 1 : 0;
+          const hasB = b.fecha_publicacion ? 1 : 0;
+          if (hasA !== hasB) return hasB - hasA;
+          const cmp = effectivePubDate(b).localeCompare(effectivePubDate(a));
+          return cmp !== 0 ? cmp : (effectiveTotalPrice(a) - effectiveTotalPrice(b));
+        }}
+        if (orden === 'm2_desc') {{
+          return (b.m2_utiles || b.m2_totales || 0) - (a.m2_utiles || a.m2_totales || 0);
+        }}
+        // Default: precio_prio (comunas prioritarias primero, luego menor a mayor precio total)
+        if (a.es_comuna_prioritaria !== b.es_comuna_prioritaria) return b.es_comuna_prioritaria - a.es_comuna_prioritaria;
+        if (a.prioridad_orden !== b.prioridad_orden) return a.prioridad_orden - b.prioridad_orden;
+        return effectiveTotalPrice(a) - effectiveTotalPrice(b);
+      }});
+
+      return filtered;
     }}
 
     function renderCards() {{
       const list = getFilteredProperties();
-      document.getElementById('propsCount').textContent = `Mostrando ${{list.length}} propiedades (ordenadas: comunas prioritarias primero, luego menor costo total CLP)`;
+      const ordenTxt = document.getElementById('fOrden').selectedOptions[0].textContent;
+      document.getElementById('propsCount').textContent = `Mostrando ${{list.length}} propiedades · Orden: ${{ordenTxt}}`;
       const cont = document.getElementById('cardsContainer');
 
       if (!list.length) {{
-        cont.innerHTML = `<div class="empty-state">No hay propiedades para estos filtros todavía. Prueba quitando algún filtro o agrega propiedades desde <strong>Accesos Rápidos</strong> / <code>add-url</code>.</div>`;
+        cont.innerHTML = `<div class="empty-state">No hay propiedades para estos filtros todavía. Prueba quitando algún filtro o revisando la pestaña <strong>Accesos Rápidos</strong>.</div>`;
         updateMap(list);
         return;
       }}
@@ -563,12 +675,13 @@ def generate_dashboard_html(
         const newBadge = p.es_nueva_corrida ? '<span class="badge b-new">NUEVA</span>' : '';
         const dropBadge = (p.cambio_precio_reciente_clp || 0) < 0 ? `<span class="badge b-drop">Bajó ${{fmtCLP(Math.abs(p.cambio_precio_reciente_clp))}}</span>` : '';
         const dupBadge = (p.total_en_grupo_dedup || 1) > 1 ? `<span class="badge b-warn">Posible duplicado (${{p.total_en_grupo_dedup}} fuentes)</span>` : '';
+        const verifBadge = p.detalle_enriquecido ? '<span class="badge b-ok">✓ Ficha verificada</span>' : '';
         const fueraBadge = !p.cumple_perfil ? `<span class="badge b-err">Fuera de filtro: ${{(p.motivos_descarte || []).join(', ')}}</span>` : '';
 
         const gcLine = p.gastos_comunes_clp !== null && p.gastos_comunes_clp !== undefined
-          ? `GC real: ${{fmtCLP(p.gastos_comunes_clp)}} · <strong>Total: ${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`
+          ? `GC real: <strong>${{fmtCLP(p.gastos_comunes_clp)}}</strong> · Total: <strong>${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`
           : (p.es_gasto_comun_estimado
-              ? `GC ref.: ~$200.000 · <strong>Total ref.: ${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`
+              ? `GC ref.: ~$200.000 · Total ref.: <strong>${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`
               : `Total ref.: <strong>${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`);
 
         const dormsTxt = p.dormitorios !== null && p.dormitorios !== undefined ? `🛏️ ${{p.dormitorios}} dorms` : '<span class="spec-missing">🛏️ Dorms: ?</span>';
@@ -578,6 +691,10 @@ def generate_dashboard_html(
         const mapsBtn = p.google_maps_url
           ? `<a class="btn btn-maps" href="${{p.google_maps_url}}" target="_blank" rel="noopener">📍 Google Maps (${{p.ubicacion_precision}})</a>`
           : '';
+
+        const pubDateHtml = p.fecha_publicacion
+          ? `<span class="pub-date">📅 Publicado: ${{fmtDateCL(p.fecha_publicacion)}}</span>`
+          : `<span>📅 Detectado: ${{fmtDateCL(p.primera_vez_vista)}} <em>(sin fecha en aviso)</em></span>`;
 
         const states = ['nueva','revisada','interesante','contactada','visitada','descartada'];
         const userBar = `
@@ -593,7 +710,7 @@ def generate_dashboard_html(
           <article class="card ${{p.es_comuna_prioritaria ? 'prioritaria' : ''}} ${{p.es_nueva_corrida ? 'nueva' : ''}} ${{p.estado_usuario === 'descartada' ? 'descartada' : ''}}">
             <div class="card-top">
               <div class="badges">
-                ${{tipoBadge}} ${{prioBadge}} ${{newBadge}} ${{dropBadge}} ${{dupBadge}} ${{fueraBadge}}
+                ${{tipoBadge}} ${{prioBadge}} ${{newBadge}} ${{dropBadge}} ${{verifBadge}} ${{dupBadge}} ${{fueraBadge}}
               </div>
               <span class="badge">${{p.comuna || 'Sin comuna'}}</span>
             </div>
@@ -611,10 +728,11 @@ def generate_dashboard_html(
               <span>${{estacTxt}}</span>
               <span>${{bodTxt}}</span>
             </div>
-            <div class="price-sub">
-              Fuente: <strong>${{p.fuente_nombre || p.fuente_id}}</strong>
-              ${{p.direccion_referencial ? ' · ' + p.direccion_referencial : ''}}
+            <div class="meta-row">
+              <span>Fuente: <strong>${{p.fuente_nombre || p.fuente_id}}</strong></span>
+              ${{pubDateHtml}}
             </div>
+            ${{p.direccion_referencial ? `<div class="price-sub">📍 ${{p.direccion_referencial}}</div>` : ''}}
             <div class="actions">
               <a class="btn btn-primary" href="${{p.url}}" target="_blank" rel="noopener">Ver aviso original ↗</a>
               ${{mapsBtn}}
@@ -637,22 +755,24 @@ def generate_dashboard_html(
         if (p.map_lat === null || p.map_lon === null) return;
         plotted++;
         bounds.push([p.map_lat, p.map_lon]);
-        const color = p.map_exacta ? '#10b981' : '#f59e0b';
+        const color = p.map_exacta ? '#059669' : '#d97706';
         const marker = L.circleMarker([p.map_lat, p.map_lon], {{
           radius: p.es_comuna_prioritaria ? 9 : 7,
           fillColor: color,
-          color: '#0f172a',
+          color: '#ffffff',
           weight: 2,
           opacity: 1,
-          fillOpacity: 0.9
+          fillOpacity: 0.92
         }});
         const gmaps = p.google_maps_url ? `<br/><a href="${{p.google_maps_url}}" target="_blank">📍 Abrir en Google Maps</a>` : '';
+        const pubTxt = p.fecha_publicacion ? `Publicado: ${{fmtDateCL(p.fecha_publicacion)}}` : `Detectado: ${{fmtDateCL(p.primera_vez_vista)}}`;
         marker.bindPopup(`
           <strong>${{p.titulo}}</strong><br/>
-          ${{p.comuna || ''}} · ${{p.tipo_propiedad}}<br/>
+          ${{p.comuna || ''}} · ${{p.tipo_propiedad}} · ${{p.fuente_nombre || p.fuente_id}}<br/>
           Arriendo: <strong>${{fmtCLP(p.precio_clp)}}</strong><br/>
           Total ref.: <strong>${{fmtCLP(p.costo_total_estimado_clp)}}</strong><br/>
           Dorms: ${{p.dormitorios ?? '?'}} · m²: ${{p.m2_utiles ?? '?'}}<br/>
+          ${{pubTxt}}<br/>
           <em>Ubicación: ${{p.map_exacta ? 'Exacta' : 'Referencial (comuna)'}}</em><br/>
           <a href="${{p.url}}" target="_blank">Ver aviso ↗</a>${{gmaps}}
         `);
@@ -672,21 +792,15 @@ def generate_dashboard_html(
       }}
       if (window.location.protocol === 'file:') {{
         document.getElementById('mapCounter').innerHTML =
-          '· <span style="color:#f59e0b">Nota: Al abrir vía <code>file://</code> OpenStreetMap puede mostrar 403; publicado en GitHub Pages (HTTPS) funciona nativamente.</span>';
+          '· <span style="color:#b45309">Nota: Al abrir vía <code>file://</code> OpenStreetMap puede mostrar 403; en tu web de GitHub Pages (HTTPS) funciona nativamente.</span>';
       }}
       mapInstance = L.map('map').setView([-33.4489, -70.60], 12);
 
-      // OpenStreetMap como capa principal (funciona nativamente sobre HTTPS en GitHub Pages)
       const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
         maxZoom: 19,
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }});
       const cartoVoyager = L.tileLayer('https://{{s}}.basemaps.cartocdn.com/rastertiles/voyager/{{z}}/{{x}}/{{y}}{{r}}.png', {{
-        subdomains: 'abcd',
-        maxZoom: 20,
-        attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
-      }});
-      const cartoDark = L.tileLayer('https://{{s}}.basemaps.cartocdn.com/dark_all/{{z}}/{{x}}/{{y}}{{r}}.png', {{
         subdomains: 'abcd',
         maxZoom: 20,
         attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
@@ -700,7 +814,6 @@ def generate_dashboard_html(
       L.control.layers({{
         'OpenStreetMap (Por defecto)': osmStandard,
         'Callejero Limpio (CARTO)': cartoVoyager,
-        'Modo Oscuro (CARTO)': cartoDark,
         'Satélite (Esri)': esriSat
       }}).addTo(mapInstance);
 
@@ -711,11 +824,11 @@ def generate_dashboard_html(
     function renderAssistedAndCensus() {{
       const al = DATA.assisted_links || {{}};
       document.getElementById('assistedComunas').innerHTML = (al.por_comuna || []).map(c => `
-        <div class="panel-box" style="background:var(--bg);">
+        <div class="panel-box" style="background:var(--surface-2);">
           <h3>★ ${{c.comuna}}</h3>
-          <div style="font-size:0.78rem; color:#c4b5fd; font-weight:600;">Casas (máx. $1.3M · 3+ dorms)</div>
+          <div style="font-size:0.78rem; color:#5b21b6; font-weight:700;">Casas (máx. $1.3M · 3+ dorms)</div>
           <div class="link-pills">${{c.enlaces_casa.map(e => `<a class="pill" href="${{e.url}}" target="_blank" rel="noopener">${{e.portal}} ↗</a>`).join('')}}</div>
-          <div style="font-size:0.78rem; color:#7dd3fc; font-weight:600;">Deptos (máx. $1.1M · 3+ dorms)</div>
+          <div style="font-size:0.78rem; color:#075985; font-weight:700;">Deptos (máx. $1.1M · 3+ dorms)</div>
           <div class="link-pills">${{c.enlaces_depto.map(e => `<a class="pill" href="${{e.url}}" target="_blank" rel="noopener">${{e.portal}} ↗</a>`).join('')}}</div>
         </div>
       `).join('');
@@ -800,7 +913,6 @@ def generate_dashboard_html(
         return;
       }}
 
-      // Modo online (GitHub Pages) o archivo local: guardar en localStorage del navegador
       try {{
         const saved = loadLocalStates();
         saved[propKey(target)] = {{
@@ -861,7 +973,7 @@ def generate_dashboard_html(
       }});
     }});
 
-    ['fTipo','fComuna','fEstado','fPrecioMax','fTexto','fSoloPrio','fSoloNuevas','fMostrarFuera'].forEach(id => {{
+    ['fTipo','fComuna','fFuente','fOrden','fEstado','fPrecioMax','fTexto','fSoloPrio','fSoloNuevas','fMostrarFuera'].forEach(id => {{
       document.getElementById(id).addEventListener('input', renderCards);
       document.getElementById(id).addEventListener('change', renderCards);
     }});

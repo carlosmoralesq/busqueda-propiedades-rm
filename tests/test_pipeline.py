@@ -281,3 +281,40 @@ def test_remax_card_parser():
         41433.0,
     )
     assert raw_rented is None
+
+
+def test_gastos_comunes_and_publication_date_extractors():
+    from datetime import date, datetime
+    from src.detail_enricher import parse_detail_html
+    from src.normalizer import date_from_hours_ago, extract_gastos_comunes_from_text, parse_publication_date_es
+
+    assert extract_gastos_comunes_from_text("Gastos comunes desde $\xa0190.000") == 190000
+    assert extract_gastos_comunes_from_text("Gastos Comunes | $ 200.000 | Amoblado") == 200000
+    assert extract_gastos_comunes_from_text("GASTOS COMUNES: $50.000 mensuales") == 50000
+    assert extract_gastos_comunes_from_text("GGCC aprox. 165 mil") == 165000
+    assert extract_gastos_comunes_from_text("Gastos comunes | 0 CLP") == 0
+    assert extract_gastos_comunes_from_text("Sin gastos comunes") == 0
+
+    ref = date(2026, 12, 2)
+    assert parse_publication_date_es("Publicado hace 5 días", ref) == "2026-11-27"
+    assert parse_publication_date_es("Publicado hace 1 mes", ref) == "2026-11-02"
+    assert parse_publication_date_es("Publicado: | 28/11/2026", ref) == "2026-11-28"
+    assert parse_publication_date_es("Publicado hoy", ref) == "2026-12-02"
+    assert date_from_hours_ago(48, datetime(2026, 12, 2, 12, 0)) == "2026-11-30"
+
+    sample_html = """
+    <html><body>
+      <div>Publicado hace 3 días</div>
+      <div>Gastos comunes desde $&nbsp;185.000</div>
+      <div>Estacionamientos: 1 | Bodegas | 1</div>
+      <div>Superficie Útil | 84,5 m²</div>
+      <script>const loc = {"lat": -33.425549, "lng": -70.619035};</script>
+    </body></html>
+    """
+    parsed = parse_detail_html(sample_html, "portal_inmobiliario")
+    assert parsed["gastos_comunes_clp"] == 185000
+    assert parsed["estacionamientos"] == 1
+    assert parsed["bodega"] is True
+    assert parsed["m2_utiles"] == 84.5
+    assert parsed["lat"] == -33.425549
+    assert parsed["fecha_publicacion"] is not None

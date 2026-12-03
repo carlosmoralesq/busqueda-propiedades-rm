@@ -11,6 +11,7 @@ from .currency import convert_to_clp, get_uf_value
 from .dashboard_generator import generate_dashboard_html
 from .db import PropertyDB
 from .deduplicator import compute_fingerprint, should_group_duplicates
+from .detail_enricher import enrich_pending_details
 from .exporter import export_csv, export_excel
 from .filter_engine import evaluate_property
 from .link_builder import build_assisted_links
@@ -88,6 +89,7 @@ def normalize_and_evaluate(raw: RawListing, uf_clp: float, perfil: dict[str, Any
         "imagen_url": raw.imagen_url,
         "publicador": raw.publicador,
         "descripcion_corta": raw.descripcion_corta,
+        "fecha_publicacion": raw.fecha_publicacion,
     }
 
     ev = evaluate_property(prop_dict, perfil)
@@ -170,6 +172,13 @@ def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
                 if conn.es_automatico:
                     db.update_fuente_run_status(conn.fuente_id, 0, error=str(exc)[:200])
 
+        enrichment_stats = {"evaluadas": 0, "gc_encontrados": 0, "fechas_encontradas": 0, "coords_encontradas": 0}
+        if not offline:
+            try:
+                enrichment_stats = enrich_pending_details(db, perfil, max_items=220)
+            except Exception as exc:
+                errores.append(f"detail_enricher: {type(exc).__name__} - {exc}")
+
         db.finish_run(corrida_id, total_proc, nuevas, cambios, bajas, errores)
         outputs = rebuild_outputs(db, perfil, censo)
 
@@ -181,6 +190,7 @@ def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
         "nuevas": nuevas,
         "cambios_precio": cambios,
         "bajas": bajas,
+        "enriquecimiento": enrichment_stats,
         "errores": errores,
         "outputs": outputs,
     }

@@ -47,6 +47,7 @@ def export_csv(propiedades: list[dict[str, Any]], output_path: Path = OUTPUT_DIR
         "motivos_descarte",
         "total_en_grupo_dedup",
         "cambio_precio_reciente_clp",
+        "fecha_publicacion",
         "primera_vez_vista",
         "notas",
     ]
@@ -81,6 +82,7 @@ def export_csv(propiedades: list[dict[str, Any]], output_path: Path = OUTPUT_DIR
                     "motivos_descarte": "; ".join(p.get("motivos_descarte") or []),
                     "total_en_grupo_dedup": p.get("total_en_grupo_dedup", 1),
                     "cambio_precio_reciente_clp": p.get("cambio_precio_reciente_clp") or 0,
+                    "fecha_publicacion": p.get("fecha_publicacion") or "",
                     "primera_vez_vista": p.get("primera_vez_vista") or "",
                     "notas": p.get("notas") or "",
                 }
@@ -126,6 +128,7 @@ def export_excel(
         "Datos Faltantes",
         "Pos. Duplicados",
         "Cambio Precio",
+        "Fecha Publicación",
         "Primera Vez Vista",
         "Notas",
     ]
@@ -162,6 +165,7 @@ def export_excel(
                 ", ".join(p.get("datos_faltantes") or []),
                 p.get("total_en_grupo_dedup", 1),
                 p.get("cambio_precio_reciente_clp") or 0,
+                p.get("fecha_publicacion") or "",
                 (p.get("primera_vez_vista") or "")[:16],
                 p.get("notas") or "",
             ]
@@ -195,7 +199,7 @@ def export_excel(
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(ws.max_row, 1)}"
 
-        widths = [6, 12, 11, 15, 13, 42, 15, 15, 17, 16, 8, 7, 10, 8, 12, 26, 16, 20, 12, 24, 13, 14, 17, 28]
+        widths = [6, 12, 11, 15, 13, 42, 15, 15, 17, 16, 8, 7, 10, 8, 12, 26, 16, 20, 12, 24, 13, 14, 15, 17, 28]
         for idx, w in enumerate(widths, start=1):
             ws.column_dimensions[get_column_letter(idx)].width = w
 

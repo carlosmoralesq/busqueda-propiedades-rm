@@ -32,6 +32,7 @@ class RawListing:
     imagen_url: str | None = None
     publicador: str | None = None
     descripcion_corta: str | None = None
+    fecha_publicacion: str | None = None
 
 
 class BaseConnector(ABC):

@@ -98,6 +98,8 @@ class PropertyDB:
                 imagen_url TEXT,
                 publicador TEXT,
                 descripcion_corta TEXT,
+                fecha_publicacion TEXT,
+                detalle_enriquecido INTEGER DEFAULT 0,
                 cumple_perfil INTEGER DEFAULT 1,
                 cumple_precio INTEGER DEFAULT 1,
                 es_comuna_prioritaria INTEGER DEFAULT 0,
@@ -133,6 +135,12 @@ class PropertyDB:
                 ON propiedades (fingerprint_dedup);
             """
         )
+        # Migración automática segura para bases existentes sin columnas nuevas
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(propiedades)").fetchall()}
+        if "fecha_publicacion" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN fecha_publicacion TEXT")
+        if "detalle_enriquecido" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN detalle_enriquecido INTEGER DEFAULT 0")
         self.conn.commit()
 
     # --- UF Cache ---
@@ -250,7 +258,13 @@ class PropertyDB:
         """
         now = datetime.now().isoformat(timespec="seconds")
         existing = self.conn.execute(
-            "SELECT id, precio_clp FROM propiedades WHERE fuente_id = ? AND external_id = ?",
+            """
+            SELECT id, precio_clp, detalle_enriquecido, gastos_comunes_clp,
+                   costo_total_estimado_clp, es_gasto_comun_estimado,
+                   ubicacion_precision, google_maps_url,
+                   cumple_perfil, datos_faltantes_json, motivos_descarte_json
+            FROM propiedades WHERE fuente_id = ? AND external_id = ?
+            """,
             (record["fuente_id"], record["external_id"]),
         ).fetchone()
 
@@ -266,7 +280,7 @@ class PropertyDB:
                     moneda_original, precio_original, precio_clp,
                     gastos_comunes_clp, costo_total_estimado_clp, es_gasto_comun_estimado,
                     dormitorios, banos, m2_utiles, m2_totales, estacionamientos, bodega,
-                    imagen_url, publicador, descripcion_corta,
+                    imagen_url, publicador, descripcion_corta, fecha_publicacion, detalle_enriquecido,
                     cumple_perfil, cumple_precio, es_comuna_prioritaria, prioridad_orden,
                     datos_faltantes_json, motivos_descarte_json, fingerprint_dedup,
                     primera_vez_vista, ultima_vez_vista, primera_corrida_id, ultima_corrida_id,
@@ -278,7 +292,7 @@ class PropertyDB:
                     ?, ?, ?,
                     ?, ?, ?,
                     ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?,
+                    ?, ?, ?, ?, 0,
                     ?, ?, ?, ?,
                     ?, ?, ?,
                     ?, ?, ?, ?,
@@ -313,6 +327,7 @@ class PropertyDB:
                     record.get("imagen_url"),
                     record.get("publicador"),
                     record.get("descripcion_corta"),
+                    record.get("fecha_publicacion"),
                     1 if record.get("cumple_perfil") else 0,
                     1 if record.get("cumple_precio") else 0,
                     1 if record.get("es_comuna_prioritaria") else 0,
@@ -356,6 +371,27 @@ class PropertyDB:
                 (prop_id, now, new_price, record.get("precio_original"), record.get("moneda_original")),
             )
 
+        # Preservar enriquecimiento previo de ficha si ya se había consultado y el precio no cambió
+        ya_enriquecido = bool(existing["detalle_enriquecido"])
+        prec_rank = {"exacta": 4, "calle": 3, "barrio": 2, "comuna": 1, "sin_ubicacion": 0}
+        old_prec = existing["ubicacion_precision"] or "sin_ubicacion"
+        new_prec = record.get("ubicacion_precision", "sin_ubicacion")
+        use_new_geo = prec_rank.get(new_prec, 0) >= prec_rank.get(old_prec, 0)
+
+        costo_total = record.get("costo_total_estimado_clp")
+        es_gc_est = 1 if record.get("es_gasto_comun_estimado") else 0
+        cumple_p = 1 if record.get("cumple_perfil") else 0
+        datos_f_json = json.dumps(record.get("datos_faltantes", []), ensure_ascii=False)
+        motivos_d_json = json.dumps(record.get("motivos_descarte", []), ensure_ascii=False)
+
+        if ya_enriquecido and delta == 0:
+            if record.get("gastos_comunes_clp") is None and existing["gastos_comunes_clp"] is not None:
+                costo_total = existing["costo_total_estimado_clp"]
+                es_gc_est = existing["es_gasto_comun_estimado"]
+            cumple_p = existing["cumple_perfil"]
+            datos_f_json = existing["datos_faltantes_json"]
+            motivos_d_json = existing["motivos_descarte_json"]
+
         self.conn.execute(
             """
             UPDATE propiedades SET
@@ -365,8 +401,8 @@ class PropertyDB:
                 direccion_referencial = COALESCE(?, direccion_referencial),
                 lat = COALESCE(?, lat),
                 lon = COALESCE(?, lon),
-                ubicacion_precision = CASE WHEN ? != 'sin_ubicacion' THEN ? ELSE ubicacion_precision END,
-                google_maps_url = COALESCE(?, google_maps_url),
+                ubicacion_precision = ?,
+                google_maps_url = ?,
                 moneda_original = ?, precio_original = ?, precio_clp = ?,
                 gastos_comunes_clp = COALESCE(?, gastos_comunes_clp),
                 costo_total_estimado_clp = ?,
@@ -380,6 +416,7 @@ class PropertyDB:
                 imagen_url = COALESCE(?, imagen_url),
                 publicador = COALESCE(?, publicador),
                 descripcion_corta = COALESCE(?, descripcion_corta),
+                fecha_publicacion = COALESCE(?, fecha_publicacion),
                 cumple_perfil = ?, cumple_precio = ?,
                 es_comuna_prioritaria = ?, prioridad_orden = ?,
                 datos_faltantes_json = ?, motivos_descarte_json = ?,
@@ -398,15 +435,14 @@ class PropertyDB:
                 record.get("direccion_referencial"),
                 record.get("lat"),
                 record.get("lon"),
-                record.get("ubicacion_precision", "sin_ubicacion"),
-                record.get("ubicacion_precision", "sin_ubicacion"),
-                record.get("google_maps_url"),
+                new_prec if use_new_geo else old_prec,
+                record.get("google_maps_url") if use_new_geo else existing["google_maps_url"],
                 record.get("moneda_original", "CLP"),
                 record.get("precio_original"),
                 record.get("precio_clp"),
                 record.get("gastos_comunes_clp"),
-                record.get("costo_total_estimado_clp"),
-                1 if record.get("es_gasto_comun_estimado") else 0,
+                costo_total,
+                es_gc_est,
                 record.get("dormitorios"),
                 record.get("banos"),
                 record.get("m2_utiles"),
@@ -416,12 +452,13 @@ class PropertyDB:
                 record.get("imagen_url"),
                 record.get("publicador"),
                 record.get("descripcion_corta"),
-                1 if record.get("cumple_perfil") else 0,
+                record.get("fecha_publicacion"),
+                cumple_p,
                 1 if record.get("cumple_precio") else 0,
                 1 if record.get("es_comuna_prioritaria") else 0,
                 record.get("prioridad_orden", 99),
-                json.dumps(record.get("datos_faltantes", []), ensure_ascii=False),
-                json.dumps(record.get("motivos_descarte", []), ensure_ascii=False),
+                datos_f_json,
+                motivos_d_json,
                 record.get("fingerprint_dedup"),
                 now,
                 corrida_id,
@@ -432,6 +469,71 @@ class PropertyDB:
         )
         self.conn.commit()
         return evento, prop_id
+
+    def get_properties_pending_enrichment(
+        self, fuentes_permitidas: tuple[str, ...], limit: int = 180
+    ) -> list[dict[str, Any]]:
+        """Obtiene propiedades activas que cumplen presupuesto y aún no han sido enriquecidas desde su ficha."""
+        placeholders = ",".join("?" for _ in fuentes_permitidas)
+        rows = self.conn.execute(
+            f"""
+            SELECT * FROM propiedades
+            WHERE activa = 1
+              AND cumple_precio = 1
+              AND cumple_perfil = 1
+              AND COALESCE(detalle_enriquecido, 0) = 0
+              AND fuente_id IN ({placeholders})
+            ORDER BY es_comuna_prioritaria DESC, prioridad_orden ASC,
+                     COALESCE(costo_total_estimado_clp, precio_clp, 999999999) ASC
+            LIMIT ?
+            """,
+            (*fuentes_permitidas, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def apply_enrichment(self, prop_id: int, fields: dict[str, Any]) -> None:
+        """Aplica los datos extraídos de la ficha individual y marca detalle_enriquecido = 1."""
+        bodega_val = fields.get("bodega")
+        bodega_int = None if bodega_val is None else (1 if bodega_val else 0)
+        self.conn.execute(
+            """
+            UPDATE propiedades SET
+                gastos_comunes_clp = COALESCE(?, gastos_comunes_clp),
+                costo_total_estimado_clp = COALESCE(?, costo_total_estimado_clp),
+                es_gasto_comun_estimado = ?,
+                fecha_publicacion = COALESCE(?, fecha_publicacion),
+                estacionamientos = COALESCE(?, estacionamientos),
+                bodega = COALESCE(?, bodega),
+                m2_utiles = COALESCE(?, m2_utiles),
+                lat = COALESCE(?, lat),
+                lon = COALESCE(?, lon),
+                ubicacion_precision = COALESCE(?, ubicacion_precision),
+                google_maps_url = COALESCE(?, google_maps_url),
+                cumple_perfil = ?,
+                datos_faltantes_json = ?,
+                motivos_descarte_json = ?,
+                detalle_enriquecido = 1
+            WHERE id = ?
+            """,
+            (
+                fields.get("gastos_comunes_clp"),
+                fields.get("costo_total_estimado_clp"),
+                1 if fields.get("es_gasto_comun_estimado") else 0,
+                fields.get("fecha_publicacion"),
+                fields.get("estacionamientos"),
+                bodega_int,
+                fields.get("m2_utiles"),
+                fields.get("lat"),
+                fields.get("lon"),
+                fields.get("ubicacion_precision"),
+                fields.get("google_maps_url"),
+                1 if fields.get("cumple_perfil") else 0,
+                json.dumps(fields.get("datos_faltantes", []), ensure_ascii=False),
+                json.dumps(fields.get("motivos_descarte", []), ensure_ascii=False),
+                prop_id,
+            ),
+        )
+        self.conn.commit()
 
     def mark_missing_for_source(self, fuente_id: str, corrida_id: int, max_ausencias: int = 2) -> int:
         """Incrementa contador de ausencias para avisos no vistos en una fuente automática exitosa."""
