@@ -73,6 +73,7 @@ def generate_dashboard_html(
   <title>Búsqueda Propiedades RM — Panel & Mapa</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
     :root {{
       --bg: #f1f5f9;
@@ -364,6 +365,7 @@ def generate_dashboard_html(
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button id="syncCloudBtn" class="pill" style="cursor:pointer;" onclick="openSyncModal()">☁️ Sync Nube</button>
+        <button id="syncRefreshBtn" class="pill" style="cursor:pointer; display:none;" title="Traer últimos cambios de tu esposa / otros dispositivos" onclick="pullCloudStates(false)">🔄 Actualizar notas</button>
         <a class="pill" href="./propiedades.xlsx" download>⬇ Excel (.xlsx)</a>
         <a class="pill" href="./propiedades.csv" download>⬇ CSV</a>
         <button class="pill" style="cursor:pointer;" onclick="exportUserNotes()">💾 Exportar mis notas</button>
@@ -505,17 +507,34 @@ def generate_dashboard_html(
   <div class="modal-backdrop" id="syncModal">
     <div class="modal-card">
       <h3>☁️ Sincronización PC ↔ Celular (Google Sheets)</h3>
-      <p style="margin:0 0 12px; font-size:0.84rem; color:var(--muted);">
-        Ingresa una sola vez la URL de tu Google Apps Script (<code>/exec</code>) y tu PIN secreto. Tus estados (<em>interesante</em>, <em>descartada</em>) y notas se guardarán en tu Google Sheet privado y se sincronizarán entre PC y celular.
-      </p>
-      <div class="modal-field">
-        <label>URL Google Apps Script (termina en /exec)</label>
-        <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
+      <div id="magicShareBox" style="display:none; background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px; margin-bottom:14px;">
+        <div style="font-weight:700; color:#166534; font-size:0.88rem; margin-bottom:6px;">
+          📲 Conectar tu celular o el de tu esposa en 1 clic (sin escribir nada)
+        </div>
+        <p style="margin:0 0 10px; font-size:0.8rem; color:#15803d;">
+          Escanea este QR con la cámara del celular o envía el enlace mágico por WhatsApp. Al abrirlo, queda conectado automáticamente para siempre.
+        </p>
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div id="magicQrContainer" style="background:#ffffff; padding:8px; border-radius:8px; border:1px solid #bbf7d0; line-height:0;"></div>
+          <div style="display:flex; flex-direction:column; gap:8px; flex:1; min-width:170px;">
+            <button class="btn btn-primary" onclick="copyMagicLink()">📋 Copiar enlace mágico</button>
+            <button class="btn btn-maps" onclick="shareMagicWhatsApp()">💬 Enviar por WhatsApp</button>
+          </div>
+        </div>
       </div>
-      <div class="modal-field">
-        <label>PIN secreto (SECRET_TOKEN)</label>
-        <input type="password" id="syncTokenInput" placeholder="Tu PIN privado" />
-      </div>
+      <details id="manualSyncDetails" open>
+        <summary style="cursor:pointer; font-size:0.84rem; font-weight:600; color:var(--muted); margin-bottom:10px;">
+          Configuración manual (solo en el primer dispositivo)
+        </summary>
+        <div class="modal-field">
+          <label>URL Google Apps Script (termina en /exec)</label>
+          <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="modal-field">
+          <label>PIN secreto (SECRET_TOKEN)</label>
+          <input type="password" id="syncTokenInput" placeholder="Tu PIN privado" />
+        </div>
+      </details>
       <div id="syncStatusMsg" style="font-size:0.8rem; color:var(--muted); margin-bottom:12px;"></div>
       <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
         <button class="btn" onclick="disconnectCloudSync()">Desconectar</button>
@@ -545,15 +564,90 @@ def generate_dashboard_html(
 
     function updateSyncButtonUI() {{
       const btn = document.getElementById('syncCloudBtn');
+      const refBtn = document.getElementById('syncRefreshBtn');
       if (!btn) return;
       const cfg = getCloudConfig();
       if (cfg) {{
         btn.textContent = '☁️ Sync Nube ✓';
         btn.classList.add('pill-sync-on');
+        if (refBtn) refBtn.style.display = 'inline-block';
       }} else {{
         btn.textContent = '☁️ Sync Nube';
         btn.classList.remove('pill-sync-on');
+        if (refBtn) refBtn.style.display = 'none';
       }}
+    }}
+
+    function buildMagicSyncUrl() {{
+      const cfg = getCloudConfig();
+      if (!cfg) return null;
+      const jsonStr = JSON.stringify({{ u: cfg.url, t: cfg.token }});
+      const b64 = btoa(unescape(encodeURIComponent(jsonStr)))
+        .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+      const base = window.location.origin + window.location.pathname;
+      return `${{base}}#sync=${{b64}}`;
+    }}
+
+    function consumeMagicSyncHash() {{
+      const h = window.location.hash || '';
+      if (!h.startsWith('#sync=')) return false;
+      try {{
+        let b64 = h.slice(6).replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const decoded = JSON.parse(decodeURIComponent(escape(atob(b64))));
+        if (decoded && decoded.u && decoded.t) {{
+          localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({{ url: decoded.u, token: decoded.t }}));
+          // Limpiar inmediatamente el hash sensible de la barra de dirección
+          if (window.history && window.history.replaceState) {{
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }}
+          return true;
+        }}
+      }} catch (e) {{}}
+      return false;
+    }}
+
+    function renderMagicShareUI() {{
+      const box = document.getElementById('magicShareBox');
+      const qrBox = document.getElementById('magicQrContainer');
+      const details = document.getElementById('manualSyncDetails');
+      const magicUrl = buildMagicSyncUrl();
+      if (!magicUrl || !window.location.protocol.startsWith('http')) {{
+        if (box) box.style.display = 'none';
+        if (details) details.open = true;
+        return;
+      }}
+      box.style.display = 'block';
+      if (details) details.open = false;
+      qrBox.innerHTML = '';
+      if (typeof qrcode === 'function') {{
+        try {{
+          const qr = qrcode(0, 'M');
+          qr.addData(magicUrl);
+          qr.make();
+          qrBox.innerHTML = qr.createSvgTag({{ cellSize: 3, margin: 2 }});
+        }} catch (e) {{
+          qrBox.innerHTML = '<span style="font-size:11px;color:#475569">Usa el botón Copiar</span>';
+        }}
+      }}
+    }}
+
+    async function copyMagicLink() {{
+      const magicUrl = buildMagicSyncUrl();
+      if (!magicUrl) return;
+      try {{
+        await navigator.clipboard.writeText(magicUrl);
+        showToast('📋 Enlace mágico copiado (pégalo en WhatsApp)');
+      }} catch (e) {{
+        prompt('Copia este enlace mágico y envíalo por WhatsApp:', magicUrl);
+      }}
+    }}
+
+    function shareMagicWhatsApp() {{
+      const magicUrl = buildMagicSyncUrl();
+      if (!magicUrl) return;
+      const msg = `Abre este enlace 1 sola vez para conectar el buscador de propiedades RM sincronizado: ${{magicUrl}}`;
+      window.open(`https://wa.me/?text=${{encodeURIComponent(msg)}}`, '_blank', 'noopener');
     }}
 
     function openSyncModal() {{
@@ -561,8 +655,9 @@ def generate_dashboard_html(
       document.getElementById('syncUrlInput').value = cfg.url || '';
       document.getElementById('syncTokenInput').value = cfg.token || '';
       document.getElementById('syncStatusMsg').textContent = cfg.url
-        ? 'Conectado en este dispositivo. Puedes actualizar los datos o volver a sincronizar.'
+        ? 'Conectado en este dispositivo. Usa el QR o el botón de WhatsApp arriba para conectar tu celular o el de tu esposa en 1 clic.'
         : 'Aún no conectado en este dispositivo.';
+      renderMagicShareUI();
       document.getElementById('syncModal').classList.add('open');
     }}
 
@@ -1136,11 +1231,12 @@ def generate_dashboard_html(
       document.getElementById(id).addEventListener('change', renderCards);
     }});
 
+    const autoConnected = consumeMagicSyncHash();
     initMetaAndKpis();
     updateSyncButtonUI();
     renderCards();
     renderAssistedAndCensus();
-    pullCloudStates(true);
+    pullCloudStates(!autoConnected);
   </script>
 </body>
 </html>
