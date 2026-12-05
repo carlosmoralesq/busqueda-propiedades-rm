@@ -2,9 +2,16 @@ name: Actualizar Propiedades RM y Publicar Visor
 
 on:
   schedule:
-    # Dos veces al día: 12:00 UTC (~09:00 Chile) y 22:00 UTC (~19:00 Chile)
-    - cron: '0 12,22 * * *'
-  workflow_dispatch: {}
+    # Mañana (~09:00 Chile): actualiza propiedades Y envía el correo resumen diario
+    - cron: '0 12 * * *'
+    # Tarde (~19:00 Chile): solo actualiza propiedades, bajas y sitio web (sin correo)
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      enviar_correo:
+        description: 'Enviar correo resumen diario en esta corrida manual'
+        type: boolean
+        default: false
   push:
     branches: [ main ]
     paths:
@@ -43,8 +50,19 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Ejecutar búsqueda recurrente de propiedades RM
+      - name: Ejecutar búsqueda recurrente, verificación de bajas y sync Google Sheets
+        env:
+          GSHEET_SYNC_URL: ${{ secrets.GSHEET_SYNC_URL }}
+          GSHEET_SYNC_TOKEN: ${{ secrets.GSHEET_SYNC_TOKEN }}
         run: python src/main.py run
+
+      - name: Enviar correo resumen diario (mañana ~09:00 Chile o ejecución manual marcada)
+        if: github.event.schedule == '0 12 * * *' || github.event.inputs.enviar_correo == 'true'
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python src/main.py notify
 
       - name: Guardar historial actualizado (SQLite y salidas) en el repo
         run: |

@@ -19,7 +19,9 @@ from src.connectors.inbox_connector import (
     try_fetch_url_metadata,
 )
 from src.db import PropertyDB
+from src.notifier import send_daily_email_notification
 from src.pipeline import rebuild_outputs, run_pipeline
+from src.sheets_sync import pull_states_from_sheets, push_active_properties_to_sheets
 from src.web.server import serve_dashboard
 
 
@@ -111,6 +113,12 @@ def cmd_run(args: argparse.Namespace) -> None:
             f"Fichas verificadas: {enr['evaluadas']} "
             f"(GC reales: {enr['gc_encontrados']}, fechas: {enr['fechas_encontradas']}, coords exactas: {enr['coords_encontradas']})"
         )
+    vig = res.get("vigencia") or {}
+    if vig.get("verificadas"):
+        print(f"Vigencia URLs     : {vig['verificadas']} revisadas ({vig['despublicadas']} despublicadas retiradas)")
+    sh = res.get("sheets") or {}
+    if (sh.get("push") or {}).get("ok"):
+        print(f"Google Sheets     : espejo actualizado ({sh['push']['enviadas']} activas)")
     if res["errores"]:
         print(f"Advertencias ({len(res['errores'])}):")
         for e in res["errores"]:
@@ -130,6 +138,33 @@ def cmd_export(_args: argparse.Namespace) -> None:
     print("Salidas regeneradas:")
     for k, v in outputs.items():
         print(f"  - {k}: {v}")
+
+
+def cmd_notify(args: argparse.Namespace) -> None:
+    ensure_directories()
+    with PropertyDB(DB_PATH) as db:
+        res = send_daily_email_notification(
+            db,
+            dry_run=args.dry_run,
+            sample_if_empty=args.sample_if_empty,
+        )
+    print(f"Asunto        : {res['asunto']}")
+    print(
+        f"Contenido     : {res['deptos_nuevos']} deptos nuevos · "
+        f"{res['casas_nuevas']} casas nuevas · {res['bajadas_precio']} bajadas de precio"
+    )
+    print(f"Preview HTML  : {res['preview_path']}")
+    print(f"Estado envío  : {'ENVIADO a ' + ', '.join(res['destinatarios']) if res['enviado'] else res['motivo']}")
+
+
+def cmd_sync_sheets(_args: argparse.Namespace) -> None:
+    ensure_directories()
+    with PropertyDB(DB_PATH) as db:
+        pull_res = pull_states_from_sheets(db)
+        props = db.get_properties(only_active=True, only_matching=True)
+        push_res = push_active_properties_to_sheets(props)
+    print(f"Pull estados  : {pull_res}")
+    print(f"Push activas  : {push_res}")
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
@@ -200,6 +235,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser("export", help="Regenera dashboard.html, Excel y CSV desde SQLite.")
     p_exp.set_defaults(func=cmd_export)
+
+    p_not = sub.add_parser("notify", help="Envía (o previsualiza) el correo diario de novedades en las 6 comunas.")
+    p_not.add_argument("--dry-run", action="store_true", help="Solo genera output/ultimo_email_preview.html sin enviar.")
+    p_not.add_argument("--sample-if-empty", action="store_true", help="Si no hay nuevas, incluye muestra de 5+5 para previsualizar diseño.")
+    p_not.set_defaults(func=cmd_notify)
+
+    p_sh = sub.add_parser("sync-sheets", help="Sincroniza estados y espejo de activas con Google Sheets.")
+    p_sh.set_defaults(func=cmd_sync_sheets)
 
     p_srv = sub.add_parser("serve", help="Levanta visor local interactivo conectado a SQLite.")
     p_srv.add_argument("--host", default="127.0.0.1")

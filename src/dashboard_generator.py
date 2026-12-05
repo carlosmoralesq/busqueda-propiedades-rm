@@ -326,6 +326,30 @@ def generate_dashboard_html(
       box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     }}
     code {{ background: #e2e8f0; padding: 1px 5px; border-radius: 4px; font-size: 0.84em; color: #0f172a; }}
+    .modal-backdrop {{
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9998;
+      padding: 16px;
+    }}
+    .modal-backdrop.open {{ display: flex; }}
+    .modal-card {{
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 20px;
+      width: 100%;
+      max-width: 480px;
+      box-shadow: 0 20px 40px rgba(15, 23, 42, 0.18);
+    }}
+    .modal-card h3 {{ margin: 0 0 8px; font-size: 1.05rem; }}
+    .modal-field {{ display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }}
+    .modal-field label {{ font-size: 0.8rem; font-weight: 600; color: var(--muted); }}
+    .pill-sync-on {{ background: #dcfce7 !important; color: #166534 !important; border-color: #86efac !important; }}
   </style>
 </head>
 <body>
@@ -339,6 +363,7 @@ def generate_dashboard_html(
         Casas máx. <strong>$1.300.000</strong> · Deptos máx. <strong>$1.100.000</strong> (+~$200.000 GC ref.) · <strong>3+ dorms · 75+ m²</strong>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button id="syncCloudBtn" class="pill" style="cursor:pointer;" onclick="openSyncModal()">☁️ Sync Nube</button>
         <a class="pill" href="./propiedades.xlsx" download>⬇ Excel (.xlsx)</a>
         <a class="pill" href="./propiedades.csv" download>⬇ CSV</a>
         <button class="pill" style="cursor:pointer;" onclick="exportUserNotes()">💾 Exportar mis notas</button>
@@ -476,14 +501,121 @@ def generate_dashboard_html(
 
   <div class="toast" id="toast">Guardado</div>
 
+  <!-- MODAL SYNC GOOGLE SHEETS -->
+  <div class="modal-backdrop" id="syncModal">
+    <div class="modal-card">
+      <h3>☁️ Sincronización PC ↔ Celular (Google Sheets)</h3>
+      <p style="margin:0 0 12px; font-size:0.84rem; color:var(--muted);">
+        Ingresa una sola vez la URL de tu Google Apps Script (<code>/exec</code>) y tu PIN secreto. Tus estados (<em>interesante</em>, <em>descartada</em>) y notas se guardarán en tu Google Sheet privado y se sincronizarán entre PC y celular.
+      </p>
+      <div class="modal-field">
+        <label>URL Google Apps Script (termina en /exec)</label>
+        <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+      <div class="modal-field">
+        <label>PIN secreto (SECRET_TOKEN)</label>
+        <input type="password" id="syncTokenInput" placeholder="Tu PIN privado" />
+      </div>
+      <div id="syncStatusMsg" style="font-size:0.8rem; color:var(--muted); margin-bottom:12px;"></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
+        <button class="btn" onclick="disconnectCloudSync()">Desconectar</button>
+        <button class="btn" onclick="closeSyncModal()">Cerrar</button>
+        <button class="btn btn-primary" onclick="saveAndTestCloudSync()">Guardar y sincronizar</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DATA = {data_json};
     const isLocalApi = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
     const STORAGE_KEY = 'busqueda_propiedades_rm_estados_v1';
+    const CLOUD_CFG_KEY = 'busqueda_propiedades_rm_cloud_cfg_v1';
     let mapInstance = null;
     let markersLayer = null;
 
     function propKey(p) {{ return `${{p.fuente_id}}:${{p.external_id}}`; }}
+
+    function getCloudConfig() {{
+      try {{
+        const cfg = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || '{{}}');
+        if (cfg && cfg.url && cfg.token) return cfg;
+      }} catch (e) {{}}
+      return null;
+    }}
+
+    function updateSyncButtonUI() {{
+      const btn = document.getElementById('syncCloudBtn');
+      if (!btn) return;
+      const cfg = getCloudConfig();
+      if (cfg) {{
+        btn.textContent = '☁️ Sync Nube ✓';
+        btn.classList.add('pill-sync-on');
+      }} else {{
+        btn.textContent = '☁️ Sync Nube';
+        btn.classList.remove('pill-sync-on');
+      }}
+    }}
+
+    function openSyncModal() {{
+      const cfg = getCloudConfig() || {{}};
+      document.getElementById('syncUrlInput').value = cfg.url || '';
+      document.getElementById('syncTokenInput').value = cfg.token || '';
+      document.getElementById('syncStatusMsg').textContent = cfg.url
+        ? 'Conectado en este dispositivo. Puedes actualizar los datos o volver a sincronizar.'
+        : 'Aún no conectado en este dispositivo.';
+      document.getElementById('syncModal').classList.add('open');
+    }}
+
+    function closeSyncModal() {{
+      document.getElementById('syncModal').classList.remove('open');
+    }}
+
+    function disconnectCloudSync() {{
+      localStorage.removeItem(CLOUD_CFG_KEY);
+      updateSyncButtonUI();
+      closeSyncModal();
+      showToast('Sincronización desconectada en este dispositivo');
+    }}
+
+    async function pullCloudStates(silent = true) {{
+      const cfg = getCloudConfig();
+      if (!cfg) return false;
+      try {{
+        const url = `${{cfg.url}}?token=${{encodeURIComponent(cfg.token)}}&action=get_states`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'Error de autenticación');
+        const remote = data.states || {{}};
+        const merged = Object.assign(loadLocalStates(), remote);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        mergeLocalStates();
+        renderCards();
+        if (!silent) showToast(`☁️ Sincronizado (${{Object.keys(remote).length}} registros)`);
+        return true;
+      }} catch (e) {{
+        if (!silent) showToast(`Error Sync Nube: ${{e.message}}`, false);
+        return false;
+      }}
+    }}
+
+    async function saveAndTestCloudSync() {{
+      const url = (document.getElementById('syncUrlInput').value || '').trim();
+      const token = (document.getElementById('syncTokenInput').value || '').trim();
+      const msgEl = document.getElementById('syncStatusMsg');
+      if (!url || !token) {{
+        msgEl.textContent = 'Ingresa tanto la URL (/exec) como el PIN secreto.';
+        return;
+      }}
+      msgEl.textContent = 'Probando conexión con Google Sheets...';
+      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({{ url, token }}));
+      updateSyncButtonUI();
+      const ok = await pullCloudStates(false);
+      if (ok) {{
+        closeSyncModal();
+      }} else {{
+        msgEl.textContent = 'No se pudo conectar. Verifica que la URL termine en /exec y que el PIN coincida con SECRET_TOKEN.';
+      }}
+    }}
 
     function loadLocalStates() {{
       try {{
@@ -920,9 +1052,35 @@ def generate_dashboard_html(
           notas: target.notas || ''
         }};
         localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-        showToast('Guardado en tu navegador');
       }} catch (e) {{
         showToast('No se pudo guardar localmente', false);
+      }}
+
+      const cfg = getCloudConfig();
+      if (cfg) {{
+        try {{
+          const res = await fetch(cfg.url, {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'text/plain;charset=utf-8' }},
+            body: JSON.stringify({{
+              token: cfg.token,
+              action: 'save_state',
+              prop_key: propKey(target),
+              estado_usuario: target.estado_usuario,
+              notas: target.notas || '',
+              titulo: target.titulo || '',
+              comuna: target.comuna || '',
+              url: target.url || ''
+            }})
+          }});
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || 'Error guardando');
+          showToast('☁️ Guardado en Google Sheets');
+        }} catch (e) {{
+          showToast('Guardado local (falló sync nube)', false);
+        }}
+      }} else {{
+        showToast('Guardado en tu navegador');
       }}
     }}
 
@@ -979,8 +1137,10 @@ def generate_dashboard_html(
     }});
 
     initMetaAndKpis();
+    updateSyncButtonUI();
     renderCards();
     renderAssistedAndCensus();
+    pullCloudStates(true);
   </script>
 </body>
 </html>

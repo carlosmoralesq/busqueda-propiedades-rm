@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .availability_checker import verify_active_properties_availability
 from .config_loader import DB_PATH, ensure_directories, load_censo, load_perfil
 from .connectors.base import BaseConnector, RawListing
 from .connectors.inbox_connector import InboxConnector
@@ -21,6 +22,7 @@ from .normalizer import (
     normalize_property_type,
     parse_price_text,
 )
+from .sheets_sync import pull_states_from_sheets, push_active_properties_to_sheets
 
 
 def get_registered_connectors(perfil: dict[str, Any], censo: dict[str, Any], offline: bool = False) -> list[BaseConnector]:
@@ -173,14 +175,35 @@ def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
                     db.update_fuente_run_status(conn.fuente_id, 0, error=str(exc)[:200])
 
         enrichment_stats = {"evaluadas": 0, "gc_encontrados": 0, "fechas_encontradas": 0, "coords_encontradas": 0}
+        avail_stats = {"verificadas": 0, "despublicadas": 0}
+        sheets_stats: dict[str, Any] = {"pull": None, "push": None}
+
         if not offline:
             try:
                 enrichment_stats = enrich_pending_details(db, perfil, max_items=220)
             except Exception as exc:
                 errores.append(f"detail_enricher: {type(exc).__name__} - {exc}")
 
+            try:
+                avail_stats = verify_active_properties_availability(db, hours_stale=20, max_items=90)
+                bajas += avail_stats.get("despublicadas", 0)
+            except Exception as exc:
+                errores.append(f"availability_checker: {type(exc).__name__} - {exc}")
+
+            try:
+                sheets_stats["pull"] = pull_states_from_sheets(db)
+            except Exception as exc:
+                errores.append(f"sheets_pull: {type(exc).__name__} - {exc}")
+
         db.finish_run(corrida_id, total_proc, nuevas, cambios, bajas, errores)
         outputs = rebuild_outputs(db, perfil, censo)
+
+        if not offline:
+            try:
+                active_props = db.get_properties(only_active=True, only_matching=True)
+                sheets_stats["push"] = push_active_properties_to_sheets(active_props)
+            except Exception as exc:
+                errores.append(f"sheets_push: {type(exc).__name__} - {exc}")
 
     return {
         "corrida_id": corrida_id,
@@ -191,6 +214,8 @@ def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
         "cambios_precio": cambios,
         "bajas": bajas,
         "enriquecimiento": enrichment_stats,
+        "vigencia": avail_stats,
+        "sheets": sheets_stats,
         "errores": errores,
         "outputs": outputs,
     }

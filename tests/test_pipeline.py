@@ -318,3 +318,108 @@ def test_gastos_comunes_and_publication_date_extractors():
     assert parsed["m2_utiles"] == 84.5
     assert parsed["lat"] == -33.425549
     assert parsed["fecha_publicacion"] is not None
+
+
+def test_availability_checker_and_daily_email_digest(tmp_path: Path):
+    from src.availability_checker import detect_unavailable_reason
+    from src.notifier import build_daily_email, parse_recipients, send_daily_email_notification
+
+    # 1. Detección de despublicadas sin falsos positivos
+    assert detect_unavailable_reason("portal_inmobiliario", 404, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1") == "despublicada_http_404"
+    assert detect_unavailable_reason("portal_inmobiliario", 200, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1", "<div>Publicación pausada</div>") is not None
+    assert detect_unavailable_reason("portal_inmobiliario", 503, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1", "") is None
+    assert detect_unavailable_reason("la_casa_de_juana", 200, "https://lacasadejuana.cl/p/1", "https://lacasadejuana.cl/p/1", "<div>Arriendo comprometido</div>") is not None
+
+    # 2. Parseo de múltiples destinatarios
+    assert parse_recipients("a@gmail.com, b@gmail.com; c@gmail.com") == ["a@gmail.com", "b@gmail.com", "c@gmail.com"]
+
+    # 3. Digest diario solo de las 6 comunas prioritarias, separado Deptos vs Casas, y caso vacío
+    perfil = load_perfil()
+    censo = load_censo()
+    with PropertyDB(tmp_path / "email_test.db") as db:
+        db.sync_fuentes(censo.get("fuentes", []))
+        r1 = db.start_run(41440.0, "test")
+
+        # Depto en Providencia (prioritaria)
+        d1 = normalize_and_evaluate(
+            RawListing(
+                fuente_id="portal_inmobiliario",
+                external_id="MLC-1",
+                url="https://portalinmobiliario.com/MLC-1",
+                titulo="Depto 3D Providencia",
+                tipo_propiedad="departamento",
+                comuna="Providencia",
+                precio_monto=990000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=82,
+            ),
+            41440.0,
+            perfil,
+        )
+        # Casa en La Reina (prioritaria)
+        c1 = normalize_and_evaluate(
+            RawListing(
+                fuente_id="toctoc",
+                external_id="TT-1",
+                url="https://toctoc.com/1",
+                titulo="Casa 3D La Reina",
+                tipo_propiedad="casa",
+                comuna="La Reina",
+                precio_monto=1250000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=110,
+            ),
+            41440.0,
+            perfil,
+        )
+        # Casa en Maipú (NO prioritaria -> no debe entrar al correo de 6 comunas)
+        c_maipu = normalize_and_evaluate(
+            RawListing(
+                fuente_id="remax",
+                external_id="RM-1",
+                url="https://remax.cl/1",
+                titulo="Casa Maipú",
+                tipo_propiedad="casa",
+                comuna="Maipú",
+                precio_monto=900000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=100,
+            ),
+            41440.0,
+            perfil,
+        )
+        _, pid_d1 = db.upsert_property(d1, r1)
+        _, pid_c1 = db.upsert_property(c1, r1)
+        db.upsert_property(c_maipu, r1)
+
+        digest = db.get_pending_email_digest()
+        assert len(digest["departamentos_nuevos"]) == 1
+        assert len(digest["casas_nuevas"]) == 1
+
+        subj, plain, html = build_daily_email(digest, fecha_str="05/12/2026")
+        assert "1 Depto, 1 Casa" in subj
+        assert "Departamentos Nuevos (1)" in html
+        assert "Casas Nuevas (1)" in html
+        assert "Maipú" not in html
+
+        # Marcar como notificadas -> siguiente correo debe decir "Sin propiedades nuevas por hoy"
+        db.mark_email_notified([pid_d1, pid_c1])
+        digest_empty = db.get_pending_email_digest()
+        assert len(digest_empty["departamentos_nuevos"]) == 0
+        assert len(digest_empty["casas_nuevas"]) == 0
+        subj_empty, _, html_empty = build_daily_email(digest_empty, fecha_str="06/12/2026")
+        assert "Sin propiedades nuevas por hoy" in subj_empty
+        assert "Sin propiedades nuevas por hoy" in html_empty
+
+        # Sincronización de estado remoto desde Google Sheets -> SQLite
+        updated = db.apply_remote_states({"portal_inmobiliario:MLC-1": {"estado_usuario": "interesante", "notas": "Muy buena"}})
+        assert updated == 1
+        p_check = next(p for p in db.get_properties() if p["id"] == pid_d1)
+        assert p_check["estado_usuario"] == "interesante" and p_check["notas"] == "Muy buena"
+
+        # Dry-run genera preview HTML sin requerir SMTP
+        res_dry = send_daily_email_notification(db, dry_run=True, sample_if_empty=True, preview_path=tmp_path / "preview.html")
+        assert (tmp_path / "preview.html").exists() and res_dry["deptos_nuevos"] == 1

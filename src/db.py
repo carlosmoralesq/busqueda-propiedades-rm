@@ -114,6 +114,11 @@ class PropertyDB:
                 corridas_ausente INTEGER DEFAULT 0,
                 activa INTEGER DEFAULT 1,
                 cambio_precio_reciente_clp INTEGER DEFAULT 0,
+                notificada_email INTEGER DEFAULT 0,
+                precio_notificado_clp INTEGER,
+                ultima_verificacion_url TEXT,
+                motivo_baja TEXT,
+                fecha_baja TEXT,
                 estado_usuario TEXT DEFAULT 'nueva',
                 notas TEXT DEFAULT '',
                 calificacion INTEGER,
@@ -141,6 +146,19 @@ class PropertyDB:
             self.conn.execute("ALTER TABLE propiedades ADD COLUMN fecha_publicacion TEXT")
         if "detalle_enriquecido" not in cols:
             self.conn.execute("ALTER TABLE propiedades ADD COLUMN detalle_enriquecido INTEGER DEFAULT 0")
+        if "notificada_email" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN notificada_email INTEGER DEFAULT 0")
+            # Marcar propiedades históricas ya existentes como notificadas para evitar spam en el primer correo
+            self.conn.execute("UPDATE propiedades SET notificada_email = 1")
+        if "precio_notificado_clp" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN precio_notificado_clp INTEGER")
+            self.conn.execute("UPDATE propiedades SET precio_notificado_clp = precio_clp WHERE notificada_email = 1")
+        if "ultima_verificacion_url" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN ultima_verificacion_url TEXT")
+        if "motivo_baja" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN motivo_baja TEXT")
+        if "fecha_baja" not in cols:
+            self.conn.execute("ALTER TABLE propiedades ADD COLUMN fecha_baja TEXT")
         self.conn.commit()
 
     # --- UF Cache ---
@@ -537,6 +555,7 @@ class PropertyDB:
 
     def mark_missing_for_source(self, fuente_id: str, corrida_id: int, max_ausencias: int = 2) -> int:
         """Incrementa contador de ausencias para avisos no vistos en una fuente automática exitosa."""
+        now = datetime.now().isoformat(timespec="seconds")
         self.conn.execute(
             """
             UPDATE propiedades
@@ -548,13 +567,217 @@ class PropertyDB:
         cur = self.conn.execute(
             """
             UPDATE propiedades
-            SET activa = 0
+            SET activa = 0,
+                motivo_baja = COALESCE(motivo_baja, 'ausente_en_listado'),
+                fecha_baja = COALESCE(fecha_baja, ?)
             WHERE fuente_id = ? AND activa = 1 AND corridas_ausente >= ?
             """,
-            (fuente_id, max_ausencias),
+            (now, fuente_id, max_ausencias),
         )
         self.conn.commit()
         return cur.rowcount
+
+    def get_properties_for_availability_check(
+        self, fuentes_permitidas: tuple[str, ...], hours_stale: int = 20, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """Obtiene propiedades activas cuya vigencia de URL conviene re-verificar."""
+        placeholders = ",".join("?" for _ in fuentes_permitidas)
+        rows = self.conn.execute(
+            f"""
+            SELECT id, fuente_id, url, titulo, comuna, ultima_verificacion_url
+            FROM propiedades
+            WHERE activa = 1
+              AND cumple_perfil = 1
+              AND fuente_id IN ({placeholders})
+              AND (
+                    ultima_verificacion_url IS NULL
+                    OR datetime(ultima_verificacion_url) <= datetime('now', 'localtime', ?)
+              )
+            ORDER BY es_comuna_prioritaria DESC, prioridad_orden ASC,
+                     COALESCE(ultima_verificacion_url, '1970-01-01') ASC
+            LIMIT ?
+            """,
+            (*fuentes_permitidas, f"-{int(hours_stale)} hours", limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_url_verified(self, prop_id: int) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            "UPDATE propiedades SET ultima_verificacion_url = ? WHERE id = ?",
+            (now, prop_id),
+        )
+        self.conn.commit()
+
+    def deactivate_property(self, prop_id: int, motivo: str) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            UPDATE propiedades
+            SET activa = 0,
+                motivo_baja = ?,
+                fecha_baja = ?,
+                ultima_verificacion_url = ?
+            WHERE id = ?
+            """,
+            (motivo, now, now, prop_id),
+        )
+        self.conn.commit()
+
+    def apply_remote_states(self, states_map: dict[str, dict[str, Any]]) -> int:
+        """Sincroniza en SQLite los estados/notas editados desde PC o celular en Google Sheets."""
+        updated = 0
+        for prop_key, payload in (states_map or {}).items():
+            if ":" not in prop_key:
+                continue
+            fuente_id, external_id = prop_key.split(":", 1)
+            estado = payload.get("estado_usuario")
+            notas = payload.get("notas")
+            if estado is not None and estado not in ESTADOS_USUARIO_VALIDOS:
+                estado = None
+            if estado is None and notas is None:
+                continue
+            cur = self.conn.execute(
+                """
+                UPDATE propiedades
+                SET estado_usuario = COALESCE(?, estado_usuario),
+                    notas = COALESCE(?, notas)
+                WHERE fuente_id = ? AND external_id = ?
+                """,
+                (estado, notas, fuente_id, external_id),
+            )
+            if cur.rowcount > 0:
+                updated += 1
+        self.conn.commit()
+        return updated
+
+    def get_pending_email_digest(self, sample_if_empty: bool = False) -> dict[str, Any]:
+        """Obtiene propiedades nuevas y bajadas de precio en las 6 comunas prioritarias pendientes de correo."""
+        base_select = """
+            SELECT p.*, f.nombre AS fuente_nombre
+            FROM propiedades p
+            LEFT JOIN fuentes f ON f.id = p.fuente_id
+        """
+        order_sql = """
+            ORDER BY p.prioridad_orden ASC,
+                     COALESCE(p.costo_total_estimado_clp, p.precio_clp, 999999999) ASC,
+                     p.primera_vez_vista DESC
+        """
+
+        deptos_nuevos = [
+            dict(r)
+            for r in self.conn.execute(
+                f"""
+                {base_select}
+                WHERE p.activa = 1 AND p.cumple_perfil = 1 AND p.es_comuna_prioritaria = 1
+                  AND COALESCE(p.notificada_email, 0) = 0
+                  AND p.tipo_propiedad = 'departamento'
+                  AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
+                {order_sql}
+                """
+            ).fetchall()
+        ]
+        casas_nuevas = [
+            dict(r)
+            for r in self.conn.execute(
+                f"""
+                {base_select}
+                WHERE p.activa = 1 AND p.cumple_perfil = 1 AND p.es_comuna_prioritaria = 1
+                  AND COALESCE(p.notificada_email, 0) = 0
+                  AND p.tipo_propiedad = 'casa'
+                  AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
+                {order_sql}
+                """
+            ).fetchall()
+        ]
+        bajadas = [
+            dict(r)
+            for r in self.conn.execute(
+                f"""
+                {base_select}
+                WHERE p.activa = 1 AND p.cumple_perfil = 1 AND p.es_comuna_prioritaria = 1
+                  AND COALESCE(p.notificada_email, 0) = 1
+                  AND p.precio_notificado_clp IS NOT NULL
+                  AND p.precio_clp IS NOT NULL
+                  AND p.precio_clp <= (p.precio_notificado_clp - 15000)
+                  AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
+                {order_sql}
+                """
+            ).fetchall()
+        ]
+
+        if sample_if_empty and not deptos_nuevos and not casas_nuevas:
+            deptos_nuevos = [
+                dict(r)
+                for r in self.conn.execute(
+                    f"""
+                    {base_select}
+                    WHERE p.activa = 1 AND p.cumple_perfil = 1 AND p.es_comuna_prioritaria = 1
+                      AND p.tipo_propiedad = 'departamento'
+                      AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
+                    {order_sql}
+                    LIMIT 5
+                    """
+                ).fetchall()
+            ]
+            casas_nuevas = [
+                dict(r)
+                for r in self.conn.execute(
+                    f"""
+                    {base_select}
+                    WHERE p.activa = 1 AND p.cumple_perfil = 1 AND p.es_comuna_prioritaria = 1
+                      AND p.tipo_propiedad = 'casa'
+                      AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
+                    {order_sql}
+                    LIMIT 5
+                    """
+                ).fetchall()
+            ]
+
+        total_activas_prio = self.conn.execute(
+            """
+            SELECT tipo_propiedad, COUNT(*) AS cnt
+            FROM propiedades
+            WHERE activa = 1 AND cumple_perfil = 1 AND es_comuna_prioritaria = 1
+              AND COALESCE(estado_usuario, 'nueva') != 'descartada'
+            GROUP BY tipo_propiedad
+            """
+        ).fetchall()
+        activas_map = {r["tipo_propiedad"]: r["cnt"] for r in total_activas_prio}
+
+        bajas_24h = self.conn.execute(
+            """
+            SELECT COUNT(*) FROM propiedades
+            WHERE activa = 0 AND fecha_baja IS NOT NULL
+              AND datetime(fecha_baja) >= datetime('now', 'localtime', '-24 hours')
+            """
+        ).fetchone()[0]
+
+        return {
+            "departamentos_nuevos": deptos_nuevos,
+            "casas_nuevas": casas_nuevas,
+            "bajadas_precio": bajadas,
+            "stats": {
+                "activas_deptos_prio": activas_map.get("departamento", 0),
+                "activas_casas_prio": activas_map.get("casa", 0),
+                "bajas_ultimas_24h": int(bajas_24h or 0),
+            },
+        }
+
+    def mark_email_notified(self, prop_ids: list[int]) -> None:
+        if not prop_ids:
+            return
+        placeholders = ",".join("?" for _ in prop_ids)
+        self.conn.execute(
+            f"""
+            UPDATE propiedades
+            SET notificada_email = 1,
+                precio_notificado_clp = precio_clp
+            WHERE id IN ({placeholders})
+            """,
+            prop_ids,
+        )
+        self.conn.commit()
 
     def update_user_state(
         self,
