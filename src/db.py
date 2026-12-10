@@ -134,6 +134,19 @@ class PropertyDB:
                 moneda_original TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS historial_emails (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fecha_utc TEXT NOT NULL,
+                fecha_chile TEXT NOT NULL,
+                asunto TEXT NOT NULL,
+                destinatarios TEXT NOT NULL,
+                deptos_nuevos INTEGER DEFAULT 0,
+                casas_nuevas INTEGER DEFAULT 0,
+                bajadas_precio INTEGER DEFAULT 0,
+                enviado INTEGER DEFAULT 0,
+                motivo TEXT DEFAULT ''
+            );
+
             CREATE INDEX IF NOT EXISTS idx_prop_activa_prio
                 ON propiedades (activa, cumple_perfil, es_comuna_prioritaria DESC, prioridad_orden ASC);
             CREATE INDEX IF NOT EXISTS idx_prop_fingerprint
@@ -778,6 +791,47 @@ class PropertyDB:
             prop_ids,
         )
         self.conn.commit()
+
+    def log_email_event(
+        self,
+        fecha_utc: str,
+        fecha_chile: str,
+        asunto: str,
+        destinatarios: list[str],
+        deptos_nuevos: int,
+        casas_nuevas: int,
+        bajadas_precio: int,
+        enviado: bool,
+        motivo: str = "",
+    ) -> int:
+        cur = self.conn.execute(
+            """
+            INSERT INTO historial_emails (
+                fecha_utc, fecha_chile, asunto, destinatarios,
+                deptos_nuevos, casas_nuevas, bajadas_precio, enviado, motivo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                fecha_utc,
+                fecha_chile,
+                asunto,
+                ", ".join(destinatarios),
+                deptos_nuevos,
+                casas_nuevas,
+                bajadas_precio,
+                1 if enviado else 0,
+                motivo,
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def get_email_history(self, limit: int = 30) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM historial_emails ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def update_user_state(
         self,

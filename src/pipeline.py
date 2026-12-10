@@ -116,11 +116,12 @@ def rebuild_outputs(db: PropertyDB, perfil: dict[str, Any], censo: dict[str, Any
     props = db.get_properties(only_active=True)
     fuentes = db.get_fuentes()
     hist = db.get_price_history()
+    email_hist = db.get_email_history(limit=30)
     ultima = db.get_latest_run()
     ultima_id = ultima.get("id") if ultima else None
 
     assisted = build_assisted_links(perfil, censo)
-    dash_path = generate_dashboard_html(props, fuentes, assisted, ultima, perfil)
+    dash_path = generate_dashboard_html(props, fuentes, assisted, ultima, perfil, email_history=email_hist)
     xlsx_path = export_excel(props, hist, ultima_corrida_id=ultima_id)
     csv_path = export_csv(props)
     return {

@@ -2,10 +2,10 @@ name: Actualizar Propiedades RM y Publicar Visor
 
 on:
   schedule:
-    # Mañana (~09:00 Chile): actualiza propiedades Y envía el correo resumen diario
-    - cron: '0 12 * * *'
-    # Tarde (~19:00 Chile): solo actualiza propiedades, bajas y sitio web (sin correo)
-    - cron: '0 22 * * *'
+    # Mañana (~08:17-08:45 Chile, minuto fuera de hora punta para evitar colas de GitHub): actualiza Y envía correo
+    - cron: '17 11 * * *'
+    # Tarde (~18:27 Chile, minuto fuera de hora punta): solo actualiza propiedades, bajas y sitio web (sin correo)
+    - cron: '27 21 * * *'
   workflow_dispatch:
     inputs:
       enviar_correo:
@@ -54,15 +54,21 @@ jobs:
         env:
           GSHEET_SYNC_URL: ${{ secrets.GSHEET_SYNC_URL }}
           GSHEET_SYNC_TOKEN: ${{ secrets.GSHEET_SYNC_TOKEN }}
+          ML_CLIENT_ID: ${{ secrets.ML_CLIENT_ID }}
+          ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
+          ML_REFRESH_TOKEN: ${{ secrets.ML_REFRESH_TOKEN }}
+          ML_ACCESS_TOKEN: ${{ secrets.ML_ACCESS_TOKEN }}
         run: python src/main.py run
 
-      - name: Enviar correo resumen diario (mañana ~09:00 Chile o ejecución manual marcada)
-        if: github.event.schedule == '0 12 * * *' || github.event.inputs.enviar_correo == 'true'
+      - name: Enviar correo resumen diario (mañana ~08:30 Chile o ejecución manual marcada)
+        if: github.event.schedule == '17 11 * * *' || github.event.inputs.enviar_correo == 'true'
         env:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-        run: python src/main.py notify
+        run: |
+          python src/main.py notify
+          python src/main.py export
 
       - name: Guardar historial actualizado (SQLite y salidas) en el repo
         run: |

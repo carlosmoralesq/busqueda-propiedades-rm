@@ -28,6 +28,7 @@ def generate_dashboard_html(
     ultima_corrida: dict[str, Any] | None,
     perfil: dict[str, Any],
     output_path: Path = OUTPUT_DIR / "dashboard.html",
+    email_history: list[dict[str, Any]] | None = None,
 ) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ultima_corrida_id = ultima_corrida.get("id") if ultima_corrida else None
@@ -60,6 +61,7 @@ def generate_dashboard_html(
         "caminos": perfil.get("caminos", {}),
         "propiedades": enriched_props,
         "fuentes": fuentes,
+        "email_history": email_history or [],
         "assisted_links": assisted_links,
     }
     data_json = json.dumps(payload, ensure_ascii=False).replace("</script>", "<\\/script>")
@@ -381,7 +383,7 @@ def generate_dashboard_html(
       <button class="tab-btn active" data-tab="tab-props">Propiedades</button>
       <button class="tab-btn" data-tab="tab-map">Mapa Interactivo</button>
       <button class="tab-btn" data-tab="tab-assisted">Accesos Rápidos & Descubrimiento</button>
-      <button class="tab-btn" data-tab="tab-census">Censo de Fuentes</button>
+      <button class="tab-btn" data-tab="tab-census">Censo & Log de Correos</button>
     </div>
 
     <!-- TAB 1: PROPIEDADES -->
@@ -481,8 +483,29 @@ def generate_dashboard_html(
       </div>
     </section>
 
-    <!-- TAB 4: CENSO -->
+    <!-- TAB 4: CENSO Y LOG DE CORREOS -->
     <section id="tab-census" class="tab-panel">
+      <div class="panel-box" style="margin-bottom:16px;">
+        <h3>📧 Registro de Correos Diarios Enviados</h3>
+        <p style="margin:0 0 10px; font-size:0.84rem; color:var(--muted);">
+          Programado para la mañana (~08:17–08:45 AM hora Chile, cron <code>17 11 * * *</code>). Aquí queda registrado cada envío real con hora de Chile.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha / Hora (Chile)</th>
+              <th>Asunto</th>
+              <th>Deptos</th>
+              <th>Casas</th>
+              <th>Bajadas</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="emailLogBody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:0 0 10px;">🗂️ Censo de Fuentes RM</h3>
       <table>
         <thead>
           <tr>
@@ -1084,6 +1107,21 @@ def generate_dashboard_html(
         <div style="margin-bottom:8px;"><strong>Hashtags Instagram RM:</strong><div class="link-pills">${{tags}}</div></div>
         <div><strong>Búsquedas en Google para descubrir corredoras locales:</strong><div class="link-pills">${{qs}}</div></div>
       `;
+
+      const emails = DATA.email_history || [];
+      const emailBody = document.getElementById('emailLogBody');
+      if (emailBody) {{
+        emailBody.innerHTML = emails.length ? emails.map(e => `
+          <tr>
+            <td><strong>${{e.fecha_chile || e.fecha_utc}}</strong></td>
+            <td>${{e.asunto}}</td>
+            <td>${{e.deptos_nuevos}}</td>
+            <td>${{e.casas_nuevas}}</td>
+            <td>${{e.bajadas_precio}}</td>
+            <td>${{e.enviado ? '<span class="badge b-prio">✓ Enviado</span>' : `<span class="badge b-err">Error: ${{e.motivo}}</span>`}}</td>
+          </tr>
+        `).join('') : '<tr><td colspan="6" style="color:var(--muted); text-align:center;">Aún no hay correos registrados desde que se activó el historial (el próximo envío aparecerá aquí automáticamente).</td></tr>';
+      }}
 
       document.getElementById('censusBody').innerHTML = DATA.fuentes.map(f => {{
         const esAutoConRun = Boolean(f.ultima_corrida_ok);

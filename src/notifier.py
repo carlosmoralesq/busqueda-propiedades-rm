@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import smtplib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from html import escape
@@ -16,6 +16,7 @@ from .config_loader import OUTPUT_DIR
 from .db import PropertyDB
 
 DEFAULT_WEB_URL = "https://carlosmoralesq.github.io/busqueda-propiedades-rm/"
+CHILE_TZ = timezone(timedelta(hours=-3))
 
 
 def _fmt_clp(val: int | float | None) -> str:
@@ -117,7 +118,7 @@ def build_daily_email(
     Si no hay propiedades nuevas ni bajadas de precio, genera el aviso:
     'Sin propiedades nuevas por hoy'.
     """
-    hoy = fecha_str or datetime.now().strftime("%d/%m/%Y")
+    hoy = fecha_str or datetime.now(CHILE_TZ).strftime("%d/%m/%Y")
     deptos = digest.get("departamentos_nuevos") or []
     casas = digest.get("casas_nuevas") or []
     bajadas = digest.get("bajadas_precio") or []
@@ -282,6 +283,9 @@ def send_daily_email_notification(
         result["motivo"] = "Sin credenciales SMTP configuradas (SMTP_USER / SMTP_APP_PASSWORD / EMAIL_TO)"
         return result
 
+    now_utc = datetime.now(timezone.utc)
+    now_cl = now_utc.astimezone(CHILE_TZ)
+
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = f"Buscador Propiedades RM <{smtp_user}>"
@@ -289,14 +293,41 @@ def send_daily_email_notification(
     msg.attach(MIMEText(plain, "plain", "utf-8"))
     msg.attach(MIMEText(html, "html", "utf-8"))
 
-    with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
-        server.ehlo()
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.sendmail(smtp_user, recipients, msg.as_string())
+    try:
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.sendmail(smtp_user, recipients, msg.as_string())
+    except Exception as exc:
+        err_msg = f"Error SMTP: {type(exc).__name__} - {exc}"
+        db.log_email_event(
+            fecha_utc=now_utc.isoformat(timespec="seconds"),
+            fecha_chile=now_cl.strftime("%Y-%m-%d %H:%M CLT"),
+            asunto=subject,
+            destinatarios=recipients,
+            deptos_nuevos=result["deptos_nuevos"],
+            casas_nuevas=result["casas_nuevas"],
+            bajadas_precio=result["bajadas_precio"],
+            enviado=False,
+            motivo=err_msg[:240],
+        )
+        raise
 
     if not sample_if_empty and ids_to_mark:
         db.mark_email_notified(ids_to_mark)
+
+    db.log_email_event(
+        fecha_utc=now_utc.isoformat(timespec="seconds"),
+        fecha_chile=now_cl.strftime("%Y-%m-%d %H:%M CLT"),
+        asunto=subject,
+        destinatarios=recipients,
+        deptos_nuevos=result["deptos_nuevos"],
+        casas_nuevas=result["casas_nuevas"],
+        bajadas_precio=result["bajadas_precio"],
+        enviado=True,
+        motivo="Enviado correctamente vía Gmail SMTP",
+    )
 
     result["enviado"] = True
     result["destinatarios"] = recipients

@@ -423,3 +423,55 @@ def test_availability_checker_and_daily_email_digest(tmp_path: Path):
         # Dry-run genera preview HTML sin requerir SMTP
         res_dry = send_daily_email_notification(db, dry_run=True, sample_if_empty=True, preview_path=tmp_path / "preview.html")
         assert (tmp_path / "preview.html").exists() and res_dry["deptos_nuevos"] == 1
+
+        # Log de historial de correos
+        db.log_email_event(
+            fecha_utc="2026-12-09T11:20:00+00:00",
+            fecha_chile="2026-12-09 08:20 CLT",
+            asunto="Test",
+            destinatarios=["a@gmail.com"],
+            deptos_nuevos=2,
+            casas_nuevas=1,
+            bajadas_precio=0,
+            enviado=True,
+            motivo="OK",
+        )
+        eh = db.get_email_history()
+        assert len(eh) == 1 and eh[0]["fecha_chile"] == "2026-12-09 08:20 CLT"
+
+
+def test_portal_inmobiliario_ml_api_parser():
+    from src.connectors.portal_inmobiliario import PortalInmobiliarioConnector
+
+    conn = PortalInmobiliarioConnector(load_perfil())
+    item = conn._parse_ml_api_item(
+        {
+            "id": "MLC-999888",
+            "title": "Depto 3D en Nunoa",
+            "permalink": "https://portalinmobiliario.com/MLC-999888-depto-_JM",
+            "price": 1050000,
+            "currency_id": "CLP",
+            "location": {
+                "state": {"name": "RM (Metropolitana)"},
+                "city": {"name": "Ñuñoa"},
+                "neighborhood": {"name": "Plaza Ñuñoa"},
+                "address_line": "Irarrázaval 3000",
+                "latitude": -33.455,
+                "longitude": -70.595,
+            },
+            "attributes": [
+                {"id": "BEDROOMS", "value_name": "3"},
+                {"id": "FULL_BATHROOMS", "value_name": "2"},
+                {"id": "COVERED_AREA", "value_name": "86 m²"},
+                {"id": "PARKING_LOTS", "value_name": "1"},
+                {"id": "MAINTENANCE_FEE", "value_name": "180000 CLP"},
+                {"id": "HAS_STORAGE_ROOM", "value_name": "Sí"},
+            ],
+        },
+        "departamento",
+    )
+    assert item is not None
+    assert item.comuna == "Ñuñoa"
+    assert item.gastos_comunes_clp == 180000
+    assert item.dormitorios == 3 and item.m2_utiles == 86.0 and item.bodega is True
+    assert item.lat == -33.455 and item.lon == -70.595
