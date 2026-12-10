@@ -99,8 +99,9 @@ def cmd_add_url(args: argparse.Namespace) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> None:
-    print("Iniciando flujo recurrente de búsqueda de propiedades RM...")
-    res = run_pipeline(offline=args.offline)
+    only_list = [s.strip() for s in args.only.split(",") if s.strip()] if getattr(args, "only", None) else None
+    print(f"Iniciando flujo recurrente de búsqueda de propiedades RM{f' (solo: {only_list})' if only_list else ''}...")
+    res = run_pipeline(offline=args.offline, only_sources=only_list)
     print(f"\n=== RESUMEN CORRIDA #{res['corrida_id']} ===")
     print(f"UF usada          : ${res['uf_usada']:,.0f} CLP ({res['uf_origen']})".replace(",", "."))
     print(f"Procesadas        : {res['total_procesadas']}")
@@ -231,6 +232,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="Ejecuta el flujo recurrente completo de actualización.")
     p_run.add_argument("--offline", action="store_true", help="Procesar solo bandeja local sin consultas web.")
+    p_run.add_argument("--only", help="Ejecutar solo conectores específicos separados por coma (ej. portal_inmobiliario).")
     p_run.set_defaults(func=cmd_run)
 
     p_exp = sub.add_parser("export", help="Regenera dashboard.html, Excel y CSV desde SQLite.")

@@ -25,21 +25,29 @@ from .normalizer import (
 from .sheets_sync import pull_states_from_sheets, push_active_properties_to_sheets
 
 
-def get_registered_connectors(perfil: dict[str, Any], censo: dict[str, Any], offline: bool = False) -> list[BaseConnector]:
+def get_registered_connectors(
+    perfil: dict[str, Any],
+    censo: dict[str, Any],
+    offline: bool = False,
+    only_sources: list[str] | None = None,
+) -> list[BaseConnector]:
     """Construye la lista de conectores activos (automáticos + bandeja asistida)."""
     connectors: list[BaseConnector] = []
 
     if not offline:
-        # Importación perezosa de conectores automáticos disponibles
         try:
             from .connectors.registry import build_auto_connectors
 
-            connectors.extend(build_auto_connectors(perfil, censo))
+            auto_list = build_auto_connectors(perfil, censo)
+            if only_sources:
+                allowed = {s.strip() for s in only_sources if s.strip()}
+                auto_list = [c for c in auto_list if c.fuente_id in allowed]
+            connectors.extend(auto_list)
         except ImportError:
             pass
 
-    # Siempre procesamos la bandeja asistida local (data/inbox/manual.csv)
-    connectors.append(InboxConnector(perfil))
+    if not only_sources or "inbox_manual" in only_sources:
+        connectors.append(InboxConnector(perfil))
     return connectors
 
 
@@ -131,7 +139,11 @@ def rebuild_outputs(db: PropertyDB, perfil: dict[str, Any], censo: dict[str, Any
     }
 
 
-def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
+def run_pipeline(
+    offline: bool = False,
+    db_path=DB_PATH,
+    only_sources: list[str] | None = None,
+) -> dict[str, Any]:
     """Ejecuta el ciclo completo de actualización de forma idempotente."""
     ensure_directories()
     perfil = load_perfil()
@@ -146,7 +158,7 @@ def run_pipeline(offline: bool = False, db_path=DB_PATH) -> dict[str, Any]:
         )
         corrida_id = db.start_run(uf_val, uf_src)
 
-        connectors = get_registered_connectors(perfil, censo, offline=offline)
+        connectors = get_registered_connectors(perfil, censo, offline=offline, only_sources=only_sources)
         total_proc = 0
         nuevas = 0
         cambios = 0

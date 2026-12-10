@@ -327,6 +327,7 @@ def test_availability_checker_and_daily_email_digest(tmp_path: Path):
     # 1. Detección de despublicadas sin falsos positivos
     assert detect_unavailable_reason("portal_inmobiliario", 404, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1") == "despublicada_http_404"
     assert detect_unavailable_reason("portal_inmobiliario", 200, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1", "<div>Publicación pausada</div>") is not None
+    assert detect_unavailable_reason("portal_inmobiliario", 200, "https://www.mercadolibre.cl/gz/account-verification?go=https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1", "") is None
     assert detect_unavailable_reason("portal_inmobiliario", 503, "https://portalinmobiliario.com/MLC-1", "https://portalinmobiliario.com/MLC-1", "") is None
     assert detect_unavailable_reason("la_casa_de_juana", 200, "https://lacasadejuana.cl/p/1", "https://lacasadejuana.cl/p/1", "<div>Arriendo comprometido</div>") is not None
 

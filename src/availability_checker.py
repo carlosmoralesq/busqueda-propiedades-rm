@@ -88,6 +88,11 @@ def detect_unavailable_reason(
 
     orig_path = (urlparse(original_url).path or "").rstrip("/").lower()
     final_path = (urlparse(final_url).path or "").rstrip("/").lower()
+    final_low = (final_url or "").lower()
+
+    # NUNCA dar de baja por muros de verificación / login / anti-bot en IPs de nube
+    if any(m in final_low for m in ("account-verification", "/login", "captcha", "/auth", "challenge")):
+        return None
 
     # Si una ficha individual redirige a la portada o a un listado genérico sin ID
     if orig_path and final_path in ("", "/", "/arriendo", "/propiedades", "/propiedades-arriendo"):
