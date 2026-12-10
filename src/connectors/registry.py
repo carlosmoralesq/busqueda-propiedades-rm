@@ -7,11 +7,13 @@ from typing import Any
 from .base import BaseConnector
 from .chilepropiedades import ChilepropiedadesConnector
 from .fuenzalida import FuenzalidaConnector
+from .houm import HoumConnector
 from .la_casa_de_juana import LaCasaDeJuanaConnector
 from .portal_inmobiliario import PortalInmobiliarioConnector
 from .remax import RemaxConnector
 from .schumacher import SchumacherConnector
 from .toctoc import TocTocConnector
+from .yapo import YapoConnector
 
 CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "portal_inmobiliario": PortalInmobiliarioConnector,
@@ -19,6 +21,8 @@ CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "chilepropiedades": ChilepropiedadesConnector,
     "remax": RemaxConnector,
     "fuenzalida": FuenzalidaConnector,
+    "houm": HoumConnector,
+    "yapo": YapoConnector,
     "schumacher": SchumacherConnector,
     "la_casa_de_juana": LaCasaDeJuanaConnector,
 }

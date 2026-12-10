@@ -60,6 +60,12 @@ palabras_excluir_titulo:
   - "pieza en arriendo"
   - "habitación en arriendo"
   - "habitacion en arriendo"
+  - "hospedaje"
+  - "hospedajes"
+  - "alojamiento"
+  - "alojamientos"
+  - "para trabajadores"
+  - "faenas"
 
 # Valor UF de respaldo solo si falla la consulta en línea a mindicador.cl
 uf_fallback_clp: 38500

@@ -47,13 +47,13 @@ fuentes:
   nombre: Yapo.cl
   categoria: clasificados_particulares
   url_base: https://www.yapo.cl
-  url_arriendo_rm: https://www.yapo.cl/region-metropolitana/arrendar
+  url_arriendo_rm: https://www.yapo.cl/bienes-raices-alquiler/region-metropolitana
   instagram: null
   cobertura: Toda la RM (destaca en trato directo con dueños)
   estado_censo: activa
-  metodo_extraccion: asistido
-  prioridad: 2
-  notas: Útil para arriendos directo dueño sin comisión. Verificar siempre autenticidad.
+  metodo_extraccion: auto_playwright
+  prioridad: 1
+  notas: Integrado con Playwright (Casas y Deptos RM, incluye gastos comunes y trato directo dueño).
 - id: doomos
   nombre: Doomos Chile
   categoria: concentrador
@@ -84,9 +84,9 @@ fuentes:
   instagram: '@houm_cl'
   cobertura: Toda la RM (inventario propio verificado, sin aval)
   estado_censo: activa
-  metodo_extraccion: asistido
+  metodo_extraccion: auto_playwright
   prioridad: 1
-  notas: Propiedades verificadas y proceso digital.
+  notas: Propiedades verificadas, proceso digital e incluye gastos comunes aprox. (integrado con Playwright).
 - id: assetplan
   nombre: Assetplan
   categoria: proptech

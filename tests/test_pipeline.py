@@ -476,3 +476,73 @@ def test_portal_inmobiliario_ml_api_parser():
     assert item.gastos_comunes_clp == 180000
     assert item.dormitorios == 3 and item.m2_utiles == 86.0 and item.bodega is True
     assert item.lat == -33.455 and item.lon == -70.595
+
+
+def test_houm_yapo_and_m2_thousands_parsers():
+    from src.connectors.houm import HoumConnector
+    from src.connectors.yapo import YapoConnector
+    from src.normalizer import parse_m2_attribute
+
+    assert parse_m2_attribute("1.429 mt2") == 1429.0
+    assert parse_m2_attribute("80,04 m²") == 80.04
+    assert parse_m2_attribute("115.5 m2") == 115.5
+
+    perfil = load_perfil()
+
+    # Houm Casa 4D Ñuñoa
+    houm_item = HoumConnector(perfil)._parse_card(
+        {
+            "href": "/cl/arriendo-casa-región-metropolitana/ñuñoa/180867",
+            "text": "Anterior | Siguiente | $600.000 | / | mes | 100 m² | 4 | 1 | Casa | Ñuñoa, Región Metropolitana",
+            "img": "",
+        },
+        "casa",
+        None,
+    )
+    assert houm_item is not None
+    assert houm_item.comuna == "Ñuñoa" and houm_item.tipo_propiedad == "casa"
+    assert houm_item.precio_monto == 600000.0 and houm_item.dormitorios == 4 and houm_item.m2_utiles == 100.0
+
+    # Houm Depto con GC aprox.
+    houm_depto = HoumConnector(perfil)._parse_card(
+        {
+            "href": "/cl/arriendo-departamento-región-metropolitana/providencia/166229",
+            "text": "Anterior | Siguiente | $980.000 | / | mes | $140.000 Gastos comunes aprox. | 82 m² | 3 | 2 | Departamento | Providencia, Región Metropolitana",
+            "img": "",
+        },
+        "departamento",
+        None,
+    )
+    assert houm_depto is not None
+    assert houm_depto.gastos_comunes_clp == 140000 and houm_depto.dormitorios == 3 and houm_depto.m2_utiles == 82.0
+
+    # Yapo con GC reales y publicador dueño directo
+    yapo_item = YapoConnector(perfil)._parse_card(
+        {
+            "href": "/bienes-raices-alquiler-apartamentos/depto-3d-2b-nunoa/33287369",
+            "text": "Previous slide | Next slide | LUIS | $ 950.000 | + | $ 150.000 Gastos comunes | Región Metropolitana, Ñuñoa | 3 Dormitorios | 2 Baños | 85 m² | Depto 3D 2B con bodega",
+            "img": "",
+        },
+        "departamento",
+        None,
+    )
+    assert yapo_item is not None
+    assert yapo_item.comuna == "Ñuñoa" and yapo_item.precio_monto == 950000.0
+    assert yapo_item.gastos_comunes_clp == 150000 and yapo_item.dormitorios == 3 and yapo_item.m2_utiles == 85.0
+    assert yapo_item.bodega is True and yapo_item.publicador == "LUIS"
+
+    # Yapo: descartar regiones fuera de RM y botones UI como "WhatsApp" como título
+    yapo_biobio = YapoConnector(perfil)._parse_card(
+        {
+            "href": "/bienes-raices-alquiler-casas/casa-chiguayante/99999999",
+            "text": "Previous slide | $ 900.000 | Biobío, Chiguayante | 4 Dormitorios | 2 Baños | 120 m² | Casa en Chiguayante",
+            "img": "",
+        },
+        "casa",
+        None,
+    )
+    assert yapo_biobio is None
+
+    # Normalizador: slug 'unoa' (Fuenzalida) -> 'Ñuñoa', y 'San Pedro de la Paz' NO es RM 'San Pedro'
+    assert normalize_comuna("unoa") == "Ñuñoa"
+    assert normalize_comuna("san pedro de la paz") != "San Pedro"

@@ -84,9 +84,11 @@ for _canonical in COMUNAS_RM_COORDS:
 _COMUNA_ALIASES: dict[str, str] = {
     "nunoa": "Ñuñoa",
     "nuñoa": "Ñuñoa",
+    "unoa": "Ñuñoa",
     "penalolen": "Peñalolén",
     "peñalolen": "Peñalolén",
     "penalolén": "Peñalolén",
+    "pealolen": "Peñalolén",
     "santiago centro": "Santiago",
     "stgo centro": "Santiago",
     "estacion central": "Estación Central",
@@ -100,12 +102,20 @@ _COMUNA_ALIASES: dict[str, str] = {
     "maipu": "Maipú",
     "conchali": "Conchalí",
     "penaflor": "Peñaflor",
+    "peaflor": "Peñaflor",
     "curacavi": "Curacaví",
     "maria pinto": "María Pinto",
     "alhue": "Alhué",
     "san jose de maipo": "San José de Maipo",
 }
 _COMUNA_LOOKUP.update({strip_accents_lower(k): v for k, v in _COMUNA_ALIASES.items()})
+
+# Comunas fuera de RM cuyo nombre contiene una comuna RM como subcadena
+_NON_RM_COMUNA_EXCLUSIONS = (
+    "san pedro de la paz",
+    "san pedro de atacama",
+    "santiago de chile norte",
+)
 
 
 def normalize_comuna(raw_text: str | None) -> str | None:
@@ -116,6 +126,10 @@ def normalize_comuna(raw_text: str | None) -> str | None:
     cleaned = re.sub(r"[,/|]+", " ", cleaned)
     cleaned = re.sub(r"\b(region metropolitana|rm|chile|metropolitana|de santiago)\b", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    for excl in _NON_RM_COMUNA_EXCLUSIONS:
+        if excl in cleaned:
+            return raw_text.strip() or None
 
     if cleaned in _COMUNA_LOOKUP:
         return _COMUNA_LOOKUP[cleaned]
@@ -225,7 +239,7 @@ def parse_int_attribute(raw_text: str | int | float | None) -> int | None:
 
 
 def parse_m2_attribute(raw_text: str | int | float | None) -> float | None:
-    """Extrae superficie en m² (ej. '82 m²', '82,5 m2') o None si no existe."""
+    """Extrae superficie en m² (ej. '82 m²', '82,5 m2', '1.429 mt2') o None si no existe."""
     if raw_text is None:
         return None
     if isinstance(raw_text, (int, float)):
@@ -233,7 +247,13 @@ def parse_m2_attribute(raw_text: str | int | float | None) -> float | None:
     m = re.search(r"(\d+(?:[.,]\d+)?)", str(raw_text))
     if not m:
         return None
-    val = float(m.group(1).replace(",", "."))
+    num = m.group(1)
+    # En Chile '1.429' (punto seguido de exactamente 3 dígitos) es separador de miles, no decimal
+    if re.fullmatch(r"\d{1,3}\.\d{3}", num):
+        num = num.replace(".", "")
+    else:
+        num = num.replace(",", ".")
+    val = float(num)
     return val if val > 0 else None
 
 

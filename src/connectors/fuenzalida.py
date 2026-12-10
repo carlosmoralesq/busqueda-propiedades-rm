@@ -11,6 +11,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from ..normalizer import (
+    COMUNAS_RM_COORDS,
     normalize_comuna,
     normalize_property_type,
     parse_m2_attribute,
@@ -35,13 +36,19 @@ class FuenzalidaConnector(BaseConnector):
     def _build_urls(self) -> list[tuple[str, str]]:
         caminos = self.perfil.get("caminos", {})
         urls: list[tuple[str, str]] = []
+        # regiones=15 (Metropolitana), ordemaniento=2 (Precio menor a mayor), tiposMarcados: 2=Casa, 3=Departamento
         if caminos.get("casa", {}).get("activo", True):
-            urls.append(("casa", "https://fuenzalida.com/fuenzalida/propiedad/arriendo/casa/"))
-            urls.append(("casa", "https://fuenzalida.com/fuenzalida/propiedad/arriendo/casa/?pagina=2"))
+            for pag in (1, 2, 3):
+                urls.append((
+                    "casa",
+                    f"https://fuenzalida.com/fuenzalida/propiedad/arriendo/?operacion_simple=Arriendo&tiposMarcados=2&regiones=15&ordemaniento=2&porPagina=100&pagina={pag}",
+                ))
         if caminos.get("departamento", {}).get("activo", True):
-            urls.append(("departamento", "https://fuenzalida.com/fuenzalida/propiedad/arriendo/departamento/"))
-            urls.append(("departamento", "https://fuenzalida.com/fuenzalida/propiedad/arriendo/departamento/?pagina=2"))
-            urls.append(("departamento", "https://fuenzalida.com/fuenzalida/propiedad/arriendo/departamento/?pagina=3"))
+            for pag in (1, 2, 3):
+                urls.append((
+                    "departamento",
+                    f"https://fuenzalida.com/fuenzalida/propiedad/arriendo/?operacion_simple=Arriendo&tiposMarcados=3&regiones=15&ordemaniento=2&porPagina=100&pagina={pag}",
+                ))
         return urls
 
     def fetch(self) -> list[RawListing]:
@@ -113,12 +120,21 @@ class FuenzalidaConnector(BaseConnector):
         txt = card.get_text(" | ", strip=True)
         low = strip_accents_lower(txt)
 
-        # Comuna desde URL o texto
+        # Filtrar estrictamente Región Metropolitana por segmento de región en la URL
+        # Patrón: /fuenzalida/ficha-propiedad/arriendo/<region>/<comuna>/<tipo>/<codigo>
+        if len(parts_url) >= 7:
+            region_slug = strip_accents_lower(parts_url[-4])
+            if region_slug not in ("santiago", "metropolitana", "region-metropolitana", "rm"):
+                return None
+
+        # Comuna desde URL o texto (filtrar estrictamente Región Metropolitana)
         comuna = None
         if len(parts_url) >= 6:
             comuna = normalize_comuna(parts_url[-3].replace("-", " "))
         if not comuna:
             comuna = normalize_comuna(txt)
+        if not comuna or comuna not in COMUNAS_RM_COORDS:
+            return None
 
         # Título y dirección referencial
         segments = [s.strip().strip('"') for s in txt.split(" | ") if s.strip()]
