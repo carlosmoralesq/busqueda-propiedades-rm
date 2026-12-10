@@ -1,0 +1,55 @@
+name: Publicar Visor Rápido (desde Notebook)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'output/dashboard.html'
+
+permissions:
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "propiedades-rm-pages"
+  cancel-in-progress: false
+
+jobs:
+  preparar:
+    # Solo corre cuando tú empujas desde tu notebook (ignora commits del bot de Actions)
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar sitio web
+        run: |
+          mkdir -p _site
+          cp output/dashboard.html _site/index.html
+          cp output/propiedades.xlsx _site/propiedades.xlsx
+          cp output/propiedades.csv _site/propiedades.csv
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Subir artefacto de Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '_site'
+
+  publicar:
+    needs: preparar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Esperar indexación del artefacto
+        run: sleep 5
+
+      - name: Publicar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
