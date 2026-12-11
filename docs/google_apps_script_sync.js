@@ -196,3 +196,104 @@ function doPost(e) {
     lock.releaseLock();
   }
 }
+
+// =============================================================================
+// DISPARADOR DIARIO EXACTO PARA GITHUB ACTIONS (REEMPLAZA EL CRON CON ATRASOS)
+// =============================================================================
+// Configuración única (2 minutos):
+//   1. Crea un Personal Access Token (Fine-grained) en GitHub con permiso
+//      "Actions: Read and write" solo para el repo `busqueda-propiedades-rm`.
+//   2. En Apps Script -> Configuración del proyecto (ícono engranaje) ->
+//      Propiedades de la secuencia de comandos -> Agregar propiedad:
+//        Propiedad: GITHUB_TOKEN
+//        Valor    : <tu token de GitHub>
+//   3. En el editor, elige la función `instalarActivadoresDiarios` arriba y haz
+//      clic en "Ejecutar" (1 sola vez). Creará los dos horarios exactos en hora Chile:
+//        - Mañana (08:00-09:00 CL): actualiza todas las fuentes Y envía correo diario.
+//        - Tarde  (18:00-19:00 CL): actualiza propiedades, bajas y visor web (sin correo).
+
+const GITHUB_OWNER = "carlosmoralesq";
+const GITHUB_REPO = "busqueda-propiedades-rm";
+const GITHUB_WORKFLOW_FILE = "actualizar_propiedades.yml";
+
+function _dispararWorkflowGitHub(enviarCorreo) {
+  const token = PropertiesService.getScriptProperties().getProperty("GITHUB_TOKEN");
+  if (!token) {
+    throw new Error(
+      "Falta la propiedad GITHUB_TOKEN en Configuración del proyecto -> Propiedades de la secuencia de comandos."
+    );
+  }
+
+  const url =
+    "https://api.github.com/repos/" +
+    GITHUB_OWNER +
+    "/" +
+    GITHUB_REPO +
+    "/actions/workflows/" +
+    GITHUB_WORKFLOW_FILE +
+    "/dispatches";
+
+  const resp = UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + token.trim(),
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    payload: JSON.stringify({
+      ref: "main",
+      inputs: {
+        enviar_correo: enviarCorreo ? "true" : "false",
+      },
+    }),
+    muteHttpExceptions: true,
+  });
+
+  const code = resp.getResponseCode();
+  const now = Utilities.formatDate(new Date(), "America/Santiago", "yyyy-MM-dd HH:mm:ss");
+  if (code !== 204) {
+    throw new Error("GitHub devolvió HTTP " + code + " (" + now + "): " + resp.getContentText());
+  }
+  Logger.log("Workflow disparado OK (" + now + " CL) | enviar_correo=" + enviarCorreo);
+}
+
+/** Corre cada mañana (08:00-09:00 Chile): actualiza fuentes y envía correo resumen diario. */
+function dispararActualizacionMananaConCorreo() {
+  _dispararWorkflowGitHub(true);
+}
+
+/** Corre cada tarde (18:00-19:00 Chile): actualiza propiedades y visor sin enviar correo. */
+function dispararActualizacionTardeSinCorreo() {
+  _dispararWorkflowGitHub(false);
+}
+
+/** Ejecuta esta función UNA sola vez para crear (sin duplicar) los 2 activadores diarios en hora Chile. */
+function instalarActivadoresDiarios() {
+  const targetFns = {
+    dispararActualizacionMananaConCorreo: true,
+    dispararActualizacionTardeSinCorreo: true,
+  };
+  const existing = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < existing.length; i++) {
+    if (targetFns[existing[i].getHandlerFunction()]) {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+
+  ScriptApp.newTrigger("dispararActualizacionMananaConCorreo")
+    .timeBased()
+    .inTimezone("America/Santiago")
+    .everyDays(1)
+    .atHour(8)
+    .create();
+
+  ScriptApp.newTrigger("dispararActualizacionTardeSinCorreo")
+    .timeBased()
+    .inTimezone("America/Santiago")
+    .everyDays(1)
+    .atHour(18)
+    .create();
+
+  Logger.log("Activadores diarios instalados: 08:00 CL (con correo) y 18:00 CL (sin correo).");
+}

@@ -140,7 +140,7 @@ def build_daily_email(
         <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:10px;padding:22px;text-align:center;margin-bottom:16px;">
           <div style="font-size:20px;font-weight:800;color:#0f172a;margin-bottom:6px;">Sin propiedades nuevas por hoy</div>
           <p style="margin:0;color:#475569;font-size:14px;">
-            Revisamos los 7 portales y corredoras activos en tus 6 comunas prioritarias (Providencia, Ñuñoa, Las Condes, San Miguel, La Reina y Peñalolén) y no aparecieron avisos nuevos dentro de tus topes de presupuesto desde el último resumen.
+            Revisamos los 9 portales y corredoras activos en tus 6 comunas prioritarias (Providencia, Ñuñoa, Las Condes, San Miguel, La Reina y Peñalolén) y no aparecieron avisos nuevos dentro de tus topes de presupuesto desde el último resumen.
           </p>
         </div>
         """
@@ -244,11 +244,16 @@ def send_daily_email_notification(
     sample_if_empty: bool = False,
     preview_path: Path = OUTPUT_DIR / "ultimo_email_preview.html",
     web_url: str = DEFAULT_WEB_URL,
+    force: bool = False,
 ) -> dict[str, Any]:
     """
     Construye y envía el correo diario por Gmail SMTP (o genera preview local si dry_run=True).
     Marca las propiedades enviadas como notificada_email = 1 tras envío exitoso.
+    Evita envíos duplicados en el mismo día calendario Chile (salvo force=True).
     """
+    now_utc = datetime.now(timezone.utc)
+    now_cl = now_utc.astimezone(CHILE_TZ)
+
     digest = db.get_pending_email_digest(sample_if_empty=sample_if_empty)
     subject, plain, html = build_daily_email(digest, web_url=web_url)
 
@@ -275,6 +280,10 @@ def send_daily_email_notification(
         result["motivo"] = "dry_run (solo preview HTML generado)"
         return result
 
+    if not force and db.was_email_sent_today(now_cl.strftime("%Y-%m-%d")):
+        result["motivo"] = "Omitido: ya se envió el resumen diario hoy (evita duplicados)"
+        return result
+
     smtp_user = (os.environ.get("SMTP_USER") or "").strip()
     smtp_pass = (os.environ.get("SMTP_APP_PASSWORD") or "").strip()
     recipients = parse_recipients(os.environ.get("EMAIL_TO") or smtp_user)
@@ -282,9 +291,6 @@ def send_daily_email_notification(
     if not smtp_user or not smtp_pass or not recipients:
         result["motivo"] = "Sin credenciales SMTP configuradas (SMTP_USER / SMTP_APP_PASSWORD / EMAIL_TO)"
         return result
-
-    now_utc = datetime.now(timezone.utc)
-    now_cl = now_utc.astimezone(CHILE_TZ)
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject

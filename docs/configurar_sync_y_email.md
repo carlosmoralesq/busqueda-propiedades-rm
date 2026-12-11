@@ -62,3 +62,26 @@ En **GitHub → Settings → Secrets and variables → Actions → New repositor
 - Todo estado (`interesante`, `contactada`, `visitada`, `descartada`) y nota que escribas en tu celular aparece al recargar en tu PC (y viceversa), y queda visible en la pestaña **`Estados`** de tu Google Sheet.
 - Todos los días en la mañana (~09:00 Chile) recibirás el correo resumen en ambas cuentas.
 - Para probar el envío del correo de inmediato cuando cargues los secretos, ve a **GitHub → Actions → Actualizar Propiedades RM y Publicar Visor → Run workflow** y marca la casilla **`enviar_correo: true`**.
+
+---
+
+## 4. Disparador Diario Exacto (08:00 AM y 18:00 PM Chile) desde Google Apps Script
+
+Los `cron` gratuitos de GitHub Actions suelen atrasarse varias horas o saltarse días en horario punta. Para garantizar que **todos los días entre 08:00 y 09:00 AM Chile** se actualice el visor y llegue tu correo diario (sin costo):
+
+1. **Crear un token mínimo en GitHub (1 vez):**
+   - Entra a `https://github.com/settings/personal-access-tokens/new`
+   - **Token name:** `AppsScript-Propiedades-RM`
+   - **Expiration:** `No expiration` (o 1 año)
+   - **Repository access:** `Only select repositories` → selecciona **`busqueda-propiedades-rm`**
+   - **Repository permissions → Actions:** `Read and write` (no necesitas ningún otro permiso)
+   - Clic en **Generate token** y copia el token (`github_pat_...`).
+2. **Actualizar tu Google Apps Script:**
+   - Abre tu Google Sheet → **Extensiones → Apps Script**.
+   - Reemplaza el código con el contenido actualizado de `docs/google_apps_script_sync.js` (manteniendo tu `SECRET_TOKEN` en la línea 16) y guarda (`Ctrl + S`).
+   - Ve al ícono de engranaje (**Configuración del proyecto**) → **Propiedades de la secuencia de comandos** → **Agregar propiedad**:
+     - Propiedad: `GITHUB_TOKEN`
+     - Valor: *(pega tu `github_pat_...`)* → **Guardar**.
+3. **Instalar los 2 horarios con 1 clic:**
+   - Vuelve al editor (`Código.gs`), elige **`instalarActivadoresDiarios`** en el menú desplegable superior y haz clic en **▶ Ejecutar** (acepta los permisos de Google la primera vez).
+   - Listo: Google disparará automáticamente GitHub Actions todos los días a las **08:00–09:00 Chile** (con correo) y a las **18:00–19:00 Chile** (solo actualización). El sistema tiene candado anti-duplicado, así que nunca enviará dos correos el mismo día.

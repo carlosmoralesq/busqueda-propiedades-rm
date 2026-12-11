@@ -50,17 +50,17 @@ if (-not (Test-Path $GitExe)) { $GitExe = "git" }
 $PyExe = Join-Path $RootDir ".venv\Scripts\python.exe"
 $env:GIT_TERMINAL_PROMPT = "0"
 
-Write-Log "Iniciando sincronización automática de Portal Inmobiliario..."
+Write-Log "Iniciando sincronización automática de Portal Inmobiliario y Yapo..."
 
 & $GitExe pull --rebase origin main 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
-& $PyExe src\main.py run --only portal_inmobiliario 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
+& $PyExe src\main.py run --only portal_inmobiliario,yapo 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
 
 if ($LASTEXITCODE -eq 0) {
     & $GitExe add data\propiedades.db output\dashboard.html output\propiedades.xlsx output\propiedades.csv 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
     $diffStatus = & $GitExe diff --cached --quiet
     if ($LASTEXITCODE -ne 0) {
         $fecha = Get-Date -Format "yyyy-MM-dd HH:mm"
-        & $GitExe commit -m "Actualizacion Portal Inmobiliario desde notebook ($fecha)" 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
+        & $GitExe commit -m "Actualizacion Portal Inmobiliario y Yapo desde notebook ($fecha)" 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
         & $GitExe pull --rebase -X ours origin main 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
         & $GitExe push origin main 2>&1 | Out-File -FilePath $LogFile -Append -Encoding UTF8
         if ($LASTEXITCODE -eq 0) {
@@ -71,8 +71,8 @@ if ($LASTEXITCODE -eq 0) {
         }
     } else {
         (Get-Date).ToString("o") | Set-Content -Path $StampFile -Encoding UTF8
-        Write-Log "Sin cambios nuevos en Portal Inmobiliario."
+        Write-Log "Sin cambios nuevos en Portal Inmobiliario ni Yapo."
     }
 } else {
-    Write-Log "Error ejecutando main.py run --only portal_inmobiliario (exit=$LASTEXITCODE)."
+    Write-Log "Error ejecutando main.py run --only portal_inmobiliario,yapo (exit=$LASTEXITCODE)."
 }

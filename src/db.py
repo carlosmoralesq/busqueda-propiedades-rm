@@ -833,6 +833,17 @@ class PropertyDB:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def was_email_sent_today(self, chile_date_yyyy_mm_dd: str) -> bool:
+        """Retorna True si ya existe un correo enviado con éxito hoy (hora Chile)."""
+        row = self.conn.execute(
+            """
+            SELECT COUNT(*) FROM historial_emails
+            WHERE enviado = 1 AND fecha_chile LIKE ?
+            """,
+            (f"{chile_date_yyyy_mm_dd}%",),
+        ).fetchone()
+        return bool(row and row[0] > 0)
+
     def update_user_state(
         self,
         propiedad_id: int,
