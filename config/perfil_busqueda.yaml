@@ -15,16 +15,19 @@ moneda_visualizacion: "CLP"
 caminos:
   casa:
     activo: true
+    arriendo_min_clp: 300000              # Evita errores de carga ($71, arriendos diarios, piezas)
     arriendo_max_clp: 1300000
     gasto_comun_referencial_clp: 0        # En casas normalmente no aplica GC (si el aviso trae, se suma al total)
     etiqueta: "Casa (máx. $1.300.000)"
   departamento:
     activo: true
+    arriendo_min_clp: 250000              # Evita errores de carga ($71, $124k, piezas)
     arriendo_max_clp: 1100000
     gasto_comun_referencial_clp: 200000   # Referencia si el aviso no indica gastos comunes
     etiqueta: "Departamento (máx. $1.100.000 + ~$200.000 GC ref.)"
 
 # Si un aviso no especifica si es casa o departamento, usar el tope más amplio para no perderlo
+precio_min_tipo_desconocido_clp: 250000
 precio_max_tipo_desconocido_clp: 1300000
 
 # Priorización geográfica (NO se descartan otras comunas de la RM)
@@ -66,6 +69,24 @@ palabras_excluir_titulo:
   - "alojamientos"
   - "para trabajadores"
   - "faenas"
+
+# Patrones regex avanzados (insensibles a tildes/mayúsculas, evaluados tras limpiar frases legítimas
+# como 'pieza de servicio', 'centro comercial', 'sector comercial', etc.)
+patrones_excluir_titulo:
+  # Piezas, habitaciones individuales y arriendos compartidos (NO excluye "4 habitaciones" ni "pieza de servicio")
+  - '\barriendo\s+de\s+habitacion\b'
+  - '\bhabitacion\s+(en\s+arriendo|disponible|privada|amoblada|compartida|individual|con\s+espacios\s+comunes)\b'
+  - '\bpieza\s+(en\s+arriendo|disponible|privada|amoblada|compartida|individual)\b'
+  - '\b(roomie|roomies|companer[oa]\s+de\s+depto|espacios\s+comunes)\b'
+  - '\bsolo\s+(mujer|mujeres|hombre|hombres|estudiantes?|senoritas?)\b'
+  # Arriendos diarios, eventos y hospedajes
+  - '\b(diario|por\s+dia|por\s+dias|por\s+noche|eventos?|despedidas?|hospedajes?|alojamientos?|faenas?)\b'
+  # Uso oficina, comercial y uso mixto (habitacional o comercial / habitacional o oficina)
+  - '\b(para|uso|solo|o)\s+oficinas?\b'
+  - '\boficina\s+(en\s+arriendo|privada|habilitada)\b'
+  - '\b(habitacional\s*(?:o|y|/)\s*comercial|comercial\s*(?:o|y|/)\s*habitacional)\b'
+  - '\b(casa|depto\.?|departamento|propiedad|local|uso)\s+comercial\b'
+  - '\b(consulta\s+medica|box\s+medico|galpon|cowork)\b'
 
 # Valor UF de respaldo solo si falla la consulta en línea a mindicador.cl
 uf_fallback_clp: 38500

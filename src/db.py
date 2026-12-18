@@ -9,6 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from .config_loader import DB_PATH
+from .deduplicator import (
+    collapse_safe_duplicates,
+    compute_fingerprint,
+    compute_strong_dedup_key,
+    should_group_duplicates,
+)
+from .filter_engine import evaluate_property
+from .normalizer import build_google_maps_url, resolve_comuna_with_title
 
 ESTADOS_USUARIO_VALIDOS = ("nueva", "revisada", "interesante", "contactada", "visitada", "descartada")
 
@@ -719,8 +727,40 @@ class PropertyDB:
             ).fetchall()
         ]
 
+        # Claves seguras (título específico + comuna + tipo) ya notificadas anteriormente
+        notified_strong_keys = {
+            r[0]
+            for r in self.conn.execute(
+                """
+                SELECT DISTINCT fingerprint_dedup
+                FROM propiedades
+                WHERE activa = 1 AND cumple_perfil = 1
+                  AND COALESCE(notificada_email, 0) = 1
+                  AND fingerprint_dedup LIKE 't_%'
+                """
+            ).fetchall()
+            if r[0]
+        }
+
+        clones_ya_notificados_ids: list[int] = []
+
+        def _filter_and_collapse(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            filtrados: list[dict[str, Any]] = []
+            for item in items:
+                skey = compute_strong_dedup_key(item)
+                if skey and skey in notified_strong_keys:
+                    if item.get("id") is not None:
+                        clones_ya_notificados_ids.append(item["id"])
+                    continue
+                filtrados.append(item)
+            return collapse_safe_duplicates(filtrados)
+
+        deptos_nuevos = _filter_and_collapse(deptos_nuevos)
+        casas_nuevas = _filter_and_collapse(casas_nuevas)
+        bajadas = collapse_safe_duplicates(bajadas)
+
         if sample_if_empty and not deptos_nuevos and not casas_nuevas:
-            deptos_nuevos = [
+            deptos_nuevos = collapse_safe_duplicates([
                 dict(r)
                 for r in self.conn.execute(
                     f"""
@@ -729,11 +769,11 @@ class PropertyDB:
                       AND p.tipo_propiedad = 'departamento'
                       AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
                     {order_sql}
-                    LIMIT 5
+                    LIMIT 8
                     """
                 ).fetchall()
-            ]
-            casas_nuevas = [
+            ])[:5]
+            casas_nuevas = collapse_safe_duplicates([
                 dict(r)
                 for r in self.conn.execute(
                     f"""
@@ -742,10 +782,10 @@ class PropertyDB:
                       AND p.tipo_propiedad = 'casa'
                       AND COALESCE(p.estado_usuario, 'nueva') != 'descartada'
                     {order_sql}
-                    LIMIT 5
+                    LIMIT 8
                     """
                 ).fetchall()
-            ]
+            ])[:5]
 
         total_activas_prio = self.conn.execute(
             """
@@ -770,11 +810,127 @@ class PropertyDB:
             "departamentos_nuevos": deptos_nuevos,
             "casas_nuevas": casas_nuevas,
             "bajadas_precio": bajadas,
+            "clones_ya_notificados_ids": clones_ya_notificados_ids,
             "stats": {
                 "activas_deptos_prio": activas_map.get("departamento", 0),
                 "activas_casas_prio": activas_map.get("casa", 0),
                 "bajas_ultimas_24h": int(bajas_24h or 0),
             },
+        }
+
+    def re_evaluate_all_active(self, perfil: dict[str, Any]) -> dict[str, Any]:
+        """
+        Re-evalúa todas las propiedades activas en SQLite contra el perfil actual
+        (corrige comunas desde título, aplica nuevos filtros de calidad y recalcula fingerprints).
+        """
+        rows = [dict(r) for r in self.conn.execute("SELECT * FROM propiedades WHERE activa = 1").fetchall()]
+        antes_perfil = sum(1 for r in rows if r.get("cumple_perfil"))
+        despues_perfil = 0
+        excluidas: list[dict[str, Any]] = []
+        rescatadas: list[dict[str, Any]] = []
+        comunas_corregidas: list[dict[str, Any]] = []
+
+        for r in rows:
+            old_comuna = r.get("comuna")
+            new_comuna, nota_comuna = resolve_comuna_with_title(old_comuna, r.get("titulo"))
+            gmaps_url = r.get("google_maps_url")
+            precision = r.get("ubicacion_precision")
+            if new_comuna and new_comuna != old_comuna:
+                comunas_corregidas.append(
+                    {
+                        "id": r["id"],
+                        "fuente_id": r["fuente_id"],
+                        "antes": old_comuna,
+                        "despues": new_comuna,
+                        "titulo": (r.get("titulo") or "")[:70],
+                    }
+                )
+                if precision != "exacta":
+                    gmaps_url, precision = build_google_maps_url(
+                        lat=r.get("lat"),
+                        lon=r.get("lon"),
+                        direccion=r.get("direccion_referencial"),
+                        barrio=r.get("barrio_sector"),
+                        comuna=new_comuna,
+                    )
+
+            prop_eval = dict(r)
+            prop_eval["comuna"] = new_comuna
+            if prop_eval.get("bodega") is not None:
+                prop_eval["bodega"] = bool(prop_eval["bodega"])
+
+            ev = evaluate_property(prop_eval, perfil)
+            fp = compute_fingerprint(prop_eval) if should_group_duplicates(prop_eval) else None
+            was_in = bool(r.get("cumple_perfil"))
+            now_in = bool(ev.incluida)
+            if now_in:
+                despues_perfil += 1
+            if was_in and not now_in:
+                excluidas.append(
+                    {
+                        "id": r["id"],
+                        "fuente_id": r["fuente_id"],
+                        "comuna": new_comuna,
+                        "precio_clp": r.get("precio_clp"),
+                        "titulo": (r.get("titulo") or "")[:70],
+                        "motivos": ev.motivos_descarte,
+                    }
+                )
+            elif not was_in and now_in:
+                rescatadas.append(
+                    {
+                        "id": r["id"],
+                        "fuente_id": r["fuente_id"],
+                        "comuna": new_comuna,
+                        "precio_clp": r.get("precio_clp"),
+                        "titulo": (r.get("titulo") or "")[:70],
+                    }
+                )
+
+            self.conn.execute(
+                """
+                UPDATE propiedades SET
+                    comuna = ?,
+                    google_maps_url = ?,
+                    ubicacion_precision = ?,
+                    costo_total_estimado_clp = ?,
+                    es_gasto_comun_estimado = ?,
+                    cumple_perfil = ?,
+                    cumple_precio = ?,
+                    es_comuna_prioritaria = ?,
+                    prioridad_orden = ?,
+                    datos_faltantes_json = ?,
+                    motivos_descarte_json = ?,
+                    fingerprint_dedup = ?
+                WHERE id = ?
+                """,
+                (
+                    new_comuna,
+                    gmaps_url,
+                    precision,
+                    ev.costo_total_estimado_clp,
+                    1 if ev.es_gasto_comun_estimado else 0,
+                    1 if now_in else 0,
+                    1 if ev.cumple_precio else 0,
+                    1 if ev.es_comuna_prioritaria else 0,
+                    ev.prioridad_orden,
+                    json.dumps(ev.datos_faltantes, ensure_ascii=False),
+                    json.dumps(ev.motivos_descarte, ensure_ascii=False),
+                    fp,
+                    r["id"],
+                ),
+            )
+
+        self.conn.commit()
+        return {
+            "evaluadas": len(rows),
+            "antes_en_perfil": antes_perfil,
+            "despues_en_perfil": despues_perfil,
+            "excluidas_nuevas": len(excluidas),
+            "rescatadas": len(rescatadas),
+            "comunas_corregidas": len(comunas_corregidas),
+            "detalle_excluidas": excluidas,
+            "detalle_comunas": comunas_corregidas,
         }
 
     def mark_email_notified(self, prop_ids: list[int]) -> None:

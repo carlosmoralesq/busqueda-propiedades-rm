@@ -80,11 +80,27 @@ def _render_property_card_html(p: dict[str, Any], is_price_drop: bool = False) -
 
     maps_btn = (
         f'<a href="{escape(gmaps)}" style="display:inline-block;background:#ecfdf5;color:#065f46;'
-        f'border:1px solid #6ee7b7;text-decoration:none;padding:6px 11px;border-radius:6px;'
-        f'font-size:12px;font-weight:600;margin-left:6px;">📍 Google Maps</a>'
+        f'border:1px solid #6ee7b7;text-decoration:none;padding:9px 14px;border-radius:8px;'
+        f'font-size:13px;font-weight:600;margin:4px 0;">📍 Google Maps</a>'
         if gmaps
         else ""
     )
+
+    otras_fuentes = p.get("otras_fuentes") or []
+    otras_html = ""
+    if otras_fuentes:
+        links_otras = " ".join(
+            f'<a href="{escape(str(o.get("url") or ""))}" style="display:inline-block;background:#f1f5f9;'
+            f'color:#0369a1;border:1px solid #cbd5e1;text-decoration:none;padding:5px 10px;border-radius:6px;'
+            f'font-size:12px;font-weight:600;margin:3px 4px 0 0;">{escape(str(o.get("fuente_nombre") or o.get("fuente_id") or "Otro portal"))} ↗</a>'
+            for o in otras_fuentes
+            if o.get("url")
+        )
+        if links_otras:
+            otras_html = (
+                f'<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #e2e8f0;font-size:12px;color:#475569;">'
+                f'🔗 También publicado en:<br/>{links_otras}</div>'
+            )
 
     return f"""
     <div style="background:#ffffff;border:1px solid #e2e8f0;border-left:4px solid #059669;border-radius:10px;padding:14px;margin-bottom:12px;">
@@ -92,18 +108,19 @@ def _render_property_card_html(p: dict[str, Any], is_price_drop: bool = False) -
       <div style="font-size:12px;color:#475569;margin-bottom:4px;">
         <strong style="color:#0f172a;">★ {comuna}</strong> · {fuente} · {pub_txt}
       </div>
-      <div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:8px;">{titulo}</div>
+      <div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:8px;line-height:1.35;">{titulo}</div>
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin-bottom:8px;">
         <span style="font-size:17px;font-weight:800;color:#0284c7;">{arriendo}</span>
-        <span style="font-size:12px;color:#475569;margin-left:8px;">{gc_txt}</span>
+        <span style="font-size:12px;color:#475569;margin-left:8px;display:inline-block;">{gc_txt}</span>
       </div>
-      <div style="font-size:12px;color:#334155;margin-bottom:10px;">
+      <div style="font-size:12px;color:#334155;margin-bottom:10px;line-height:1.5;">
         🛏️ {dorms} &nbsp;·&nbsp; 📐 {m2} &nbsp;·&nbsp; 🚗 {estac} &nbsp;·&nbsp; 📦 {bod}
       </div>
       <div>
-        <a href="{url}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:600;">Ver aviso original ↗</a>
+        <a href="{url}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;padding:9px 14px;border-radius:8px;font-size:13px;font-weight:600;margin:4px 6px 4px 0;">Ver aviso original ↗</a>
         {maps_btn}
       </div>
+      {otras_html}
     </div>
     """
 
@@ -260,10 +277,13 @@ def send_daily_email_notification(
     preview_path.parent.mkdir(parents=True, exist_ok=True)
     preview_path.write_text(html, encoding="utf-8")
 
-    ids_to_mark = [
-        p["id"]
-        for p in (digest["departamentos_nuevos"] + digest["casas_nuevas"] + digest["bajadas_precio"])
-    ]
+    ids_to_mark_set: set[int] = set(digest.get("clones_ya_notificados_ids") or [])
+    for p in (digest["departamentos_nuevos"] + digest["casas_nuevas"] + digest["bajadas_precio"]):
+        if p.get("id") is not None:
+            ids_to_mark_set.add(p["id"])
+        for rel_id in p.get("ids_relacionados") or []:
+            ids_to_mark_set.add(rel_id)
+    ids_to_mark = sorted(ids_to_mark_set)
 
     result: dict[str, Any] = {
         "asunto": subject,

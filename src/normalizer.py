@@ -434,3 +434,101 @@ def date_from_hours_ago(hours: float | int | None, reference_dt: datetime | None
     except (TypeError, ValueError):
         return None
 
+
+# Prefijos viales, colegios, malls o referencias que NO indican la comuna real de la propiedad
+_STREET_OR_NEAR_PREFIX_RE = re.compile(
+    r"(?:\b(?:av|av\.|avenida|camino|camino\s+a|calle|pasaje|metro|estacion|"
+    r"cerca\s+de|a\s+pasos\s+de|a\s+pasos\s+del|pasos\s+de|pasos\s+del|"
+    r"limite\s+con|chacra|villa|parque|plaza|portal|mall|colegio|clinica|"
+    r"hospital|universidad|campus|estadio|cousino|ruta|carretera|"
+    r"conectividad\s+a|acceso\s+a|hacia|direccion\s+a|salida\s+a|"
+    r"esquina|esq\.?|con|barrio|condominio|edificio|torre|club)\s+)$",
+    re.IGNORECASE,
+)
+
+# Sufijos que indican nombre de calle, barrio o colegio en vez de comuna
+_STREET_OR_NEAR_SUFFIX_RE = re.compile(
+    r"^(?:\s+(?:con|norte|sur|oriente|poniente|central|miravalle|arcangel|alto|bajo)\b|\s*/)",
+    re.IGNORECASE,
+)
+
+# Comunas cuyo nombre coincide con calles/sectores muy frecuentes en el sector oriente:
+# solo aceptarlas como corrección si dicen explícitamente "comuna de <X>"
+_AMBIGUOUS_STREET_COMUNAS = {
+    "el bosque",
+    "alhue",
+    "san ramon",
+    "colina",
+    "san pedro",
+    "san miguel",
+    "la reina",
+    "macul",
+    "providencia",
+    "las condes",
+    "lo barnechea",
+    "vitacura",
+}
+
+_COMUNA_KEYS_NO_STGO = sorted(
+    [strip_accents_lower(c) for c in COMUNAS_RM_COORDS if strip_accents_lower(c) != "santiago"],
+    key=len,
+    reverse=True,
+)
+
+
+def resolve_comuna_with_title(
+    portal_comuna: str | None,
+    titulo: str | None,
+) -> tuple[str | None, str | None]:
+    """
+    Valida la comuna declarada por el portal frente a menciones explícitas en el título.
+    Evita falsos positivos con calles, colegios, malls o intersecciones de Santiago
+    (ej. 'El Bosque / Diego de Almagro', 'Alhué con Fleming', 'Portal La Reina',
+    'Parque Cousiño Macul', 'Colegio San Miguel Arcángel', 'Colina Miravalle').
+
+    Devuelve (comuna_resuelta, nota_correccion_o_None).
+    """
+    comuna_portal = normalize_comuna(portal_comuna)
+    if not titulo:
+        return comuna_portal, None
+
+    t_norm = strip_accents_lower(titulo)
+    for excl in _NON_RM_COMUNA_EXCLUSIONS:
+        t_norm = t_norm.replace(excl, " ")
+
+    matches_titulo: list[str] = []
+    for ck in _COMUNA_KEYS_NO_STGO:
+        for m in re.finditer(rf"\b{re.escape(ck)}\b", t_norm):
+            prefix = t_norm[: m.start()]
+            suffix = t_norm[m.end() :]
+            # Si dice explícitamente "comuna de <ck>" o "comuna <ck>", siempre es válido
+            explicit_comuna = bool(re.search(r"\bcomuna(?:\s+de)?\s+$", prefix))
+            if not explicit_comuna:
+                # Si es un nombre muy ambiguo de calle/sector en Santiago y ya tenemos comuna del portal, no sobreescribir
+                if comuna_portal and ck in _AMBIGUOUS_STREET_COMUNAS:
+                    continue
+                if _STREET_OR_NEAR_PREFIX_RE.search(prefix):
+                    continue
+                if _STREET_OR_NEAR_SUFFIX_RE.search(suffix):
+                    continue
+                # Intersección con "/" justo antes (ej. "Vecinal/El Bosque/Apoquindo")
+                if prefix.rstrip().endswith("/"):
+                    continue
+            cand = _COMUNA_LOOKUP.get(ck)
+            if cand and cand not in matches_titulo:
+                matches_titulo.append(cand)
+
+    if not matches_titulo:
+        return comuna_portal, None
+
+    if comuna_portal and comuna_portal in matches_titulo:
+        return comuna_portal, None
+
+    if len(matches_titulo) == 1:
+        nueva = matches_titulo[0]
+        if not comuna_portal:
+            return nueva, None
+        return nueva, f"Comuna corregida desde título ({comuna_portal} -> {nueva})"
+
+    return comuna_portal, None
+

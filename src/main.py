@@ -168,6 +168,27 @@ def cmd_sync_sheets(_args: argparse.Namespace) -> None:
     print(f"Push activas  : {push_res}")
 
 
+def cmd_re_evaluate(_args: argparse.Namespace) -> None:
+    ensure_directories()
+    perfil = load_perfil()
+    censo = load_censo()
+    with PropertyDB(DB_PATH) as db:
+        db.sync_fuentes(censo.get("fuentes", []))
+        res = db.re_evaluate_all_active(perfil)
+        outs = rebuild_outputs(db, perfil, censo)
+    print(f"Re-evaluación completada sobre {res['evaluadas']} propiedades activas:")
+    print(f"  En perfil antes   : {res['antes_en_perfil']}")
+    print(f"  En perfil después : {res['despues_en_perfil']} (excluidas: {res['excluidas_nuevas']}, rescatadas: {res['rescatadas']})")
+    print(f"  Comunas corregidas: {res['comunas_corregidas']}")
+    for c in res["detalle_comunas"][:10]:
+        print(f"    - [{c['fuente_id']}] {c['antes']} -> {c['despues']} | {c['titulo']}")
+    for e in res["detalle_excluidas"][:15]:
+        print(f"    - EXCLUIDA [{e['fuente_id']}] {e['comuna']} ${e['precio_clp'] or 0:,} | {', '.join(e['motivos'])} | {e['titulo']}")
+    print("Salidas regeneradas:")
+    for k, v in outs.items():
+        print(f"  - {k}: {v}")
+
+
 def cmd_serve(args: argparse.Namespace) -> None:
     ensure_directories()
     perfil = load_perfil()
@@ -237,6 +258,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser("export", help="Regenera dashboard.html, Excel y CSV desde SQLite.")
     p_exp.set_defaults(func=cmd_export)
+
+    p_re = sub.add_parser("re-evaluate", help="Re-evalúa propiedades activas en SQLite con las reglas actuales y regenera salidas.")
+    p_re.set_defaults(func=cmd_re_evaluate)
 
     p_not = sub.add_parser("notify", help="Envía (o previsualiza) el correo diario de novedades en las 6 comunas.")
     p_not.add_argument("--dry-run", action="store_true", help="Solo genera output/ultimo_email_preview.html sin enviar.")

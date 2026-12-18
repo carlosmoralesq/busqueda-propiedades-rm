@@ -546,3 +546,165 @@ def test_houm_yapo_and_m2_thousands_parsers():
     # Normalizador: slug 'unoa' (Fuenzalida) -> 'Ñuñoa', y 'San Pedro de la Paz' NO es RM 'San Pedro'
     assert normalize_comuna("unoa") == "Ñuñoa"
     assert normalize_comuna("san pedro de la paz") != "San Pedro"
+
+
+def test_quality_filters_comuna_resolution_and_conservative_dedup(tmp_path):
+    """Valida filtros de calidad, piso de precio, comuna vs título y dedup conservador (solo Regla A)."""
+    from src.deduplicator import collapse_safe_duplicates, compute_strong_dedup_key
+    from src.normalizer import resolve_comuna_with_title
+    from src.notifier import build_daily_email
+
+    perfil = load_perfil()
+
+    # 1. Piso mínimo de precio (rechaza errores de carga $71 y $124.698; acepta $340.000 real)
+    ev_71 = evaluate_property(
+        {"titulo": "6d5b Piso Completo En Barrio El Golf", "tipo_propiedad": "departamento", "comuna": "Las Condes", "precio_clp": 71, "dormitorios": 6, "m2_utiles": 256},
+        perfil,
+    )
+    assert ev_71.incluida is False and ev_71.cumple_precio is False
+
+    ev_124k = evaluate_property(
+        {"titulo": "DEPTO CON HERMOSA VISTA A LA CORDILLERA", "tipo_propiedad": "departamento", "comuna": "Las Condes", "precio_clp": 124698, "dormitorios": 3, "m2_utiles": 165},
+        perfil,
+    )
+    assert ev_124k.incluida is False and ev_124k.cumple_precio is False
+
+    ev_340k = evaluate_property(
+        {"titulo": "SE ARRIENDA DEPTO DE 3 DORMITORIO Y 1 BAÑO EN SAN MIGUEL", "tipo_propiedad": "departamento", "comuna": "San Miguel", "precio_clp": 340000, "dormitorios": 3},
+        perfil,
+    )
+    assert ev_340k.incluida is True
+
+    # 2. Exclusiones por título (piezas, roomies, oficinas, uso mixto comercial, diarios)
+    for bad_title in (
+        "Arriendo de habitacion en Ñuñoa con espacios comunes",
+        "Roomie&Casa/ Solo mujer/ Casa amplia de dos pisos",
+        "Departamento para Oficina",
+        "Arriendo Casa Uso Oficina Peñalolen",
+        "Hermosa Casa Habitacional o Comercial Ñuñoa",
+        "arriendo casa las condes diario eventos despedidas",
+        "Arriendo De Casa Comercial Ubicada En Larapinta",
+    ):
+        ev = evaluate_property(
+            {"titulo": bad_title, "tipo_propiedad": "casa", "comuna": "Ñuñoa", "precio_clp": 900000, "dormitorios": 4, "m2_utiles": 120},
+            perfil,
+        )
+        assert ev.incluida is False, f"Debió excluir: {bad_title}"
+
+    # 3. Casos legítimos protegidos (compromiso compra, amoblado, 4 habitaciones, pieza servicio, centro comercial)
+    for good_title in (
+        "Arriendo con compromiso a compra! townhouse San Miguel",
+        "Depto Amoblado 3D 2B a pasos de Centro Comercial Providencia",
+        "Casa 4 habitaciones y pieza de servicio en Ñuñoa",
+    ):
+        ev = evaluate_property(
+            {"titulo": good_title, "tipo_propiedad": "casa", "comuna": "Ñuñoa", "precio_clp": 1050000, "dormitorios": 4, "m2_utiles": 110},
+            perfil,
+        )
+        assert ev.incluida is True, f"No debió excluir: {good_title} ({ev.motivos_descarte})"
+
+    # 4. Contradicción dormitorios en título vs ficha (1 Dorm en título aunque ficha diga 3D)
+    ev_1d = evaluate_property(
+        {"titulo": "Mapocho 3521 Depto 1 Dorm Con Terraza", "tipo_propiedad": "departamento", "comuna": "Quinta Normal", "precio_clp": 350000, "dormitorios": 3},
+        perfil,
+    )
+    assert ev_1d.incluida is False
+
+    # 5. Resolución de comuna contra título (corrige errores reales, respeta calles/avenidas)
+    c_pa, _ = resolve_comuna_with_title("Las Condes", "ARRIENDO LINDA CASA AISLADA 3D/3B, VILLA LAS PERDICES PUENTE ALTO")
+    assert c_pa == "Puente Alto"
+    c_nun, _ = resolve_comuna_with_title("Santiago", "Depto. 3d Y 2b. Ñuñoa, San Eugenio 1331")
+    assert c_nun == "Ñuñoa"
+    c_maipu, _ = resolve_comuna_with_title("Maipú", "ARRIENDO A UNA CUADRA CAMINO MELIPILLA")
+    assert c_maipu == "Maipú"
+    c_pa_av, _ = resolve_comuna_with_title("Puente Alto", "Excelente propiedad en Av La Florida con San Carlos")
+    assert c_pa_av == "Puente Alto"
+    # Calles, malls, colegios y barrios del sector oriente NO deben sobreescribir la comuna del portal
+    assert resolve_comuna_with_title("Providencia", "EL BOSQUE / DIEGO DE ALMAGRO")[0] == "Providencia"
+    assert resolve_comuna_with_title("Las Condes", "Casa en Arriendo en Alhué con Fleming")[0] == "Las Condes"
+    assert resolve_comuna_with_title("Las Condes", "Depto 3d/2b A Pasos Del Portal La Reina!")[0] == "Las Condes"
+    assert resolve_comuna_with_title("Las Condes", "Campanario, colegio San Miguel Arcangel")[0] == "Las Condes"
+    assert resolve_comuna_with_title("Peñalolén", "Arriendo casa 3D 3B en Parque Cousiño Macul")[0] == "Peñalolén"
+    assert resolve_comuna_with_title("Las Condes", "CASA EN ARRIENDO 6 D 9B COLINA MIRAVALLE")[0] == "Las Condes"
+
+    # 6. Deduplicación conservadora (agrupa clones exactos con título específico, NO agrupa títulos genéricos)
+    assert compute_strong_dedup_key({"titulo": "Casa 4D en arriendo — La Florida (Houm)", "comuna": "La Florida", "tipo_propiedad": "casa"}) is None
+    assert compute_strong_dedup_key({"titulo": "Departamento en San Petersburgo", "comuna": "San Miguel", "tipo_propiedad": "departamento"}) is None
+
+    db_path = tmp_path / "dedup_test.db"
+    with PropertyDB(db_path) as db:
+        r1 = db.start_run(41500.0, "test")
+        c_tt = normalize_and_evaluate(
+            RawListing(
+                fuente_id="toctoc",
+                external_id="TT-EL-LLANO",
+                url="https://toctoc.com/el-llano",
+                titulo="TU NUEVO HOGAR TE ESPERA EN EL CORAZÓN DE EL LLANO",
+                tipo_propiedad="casa",
+                comuna="San Miguel",
+                precio_monto=1200000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=110,
+                lat=-33.485,
+                lon=-70.651,
+            ),
+            41500.0,
+            perfil,
+        )
+        c_pi = normalize_and_evaluate(
+            RawListing(
+                fuente_id="portal_inmobiliario",
+                external_id="MLC-EL-LLANO",
+                url="https://portalinmobiliario.com/MLC-EL-LLANO",
+                titulo="Tu Nuevo Hogar Te Espera En El Corazón De El Llano",
+                tipo_propiedad="casa",
+                comuna="San Miguel",
+                precio_monto=1200000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=110,
+            ),
+            41500.0,
+            perfil,
+        )
+        _, id_tt = db.upsert_property(c_tt, r1)
+        _, id_pi = db.upsert_property(c_pi, r1)
+
+        digest = db.get_pending_email_digest()
+        assert len(digest["casas_nuevas"]) == 1
+        assert len(digest["casas_nuevas"][0]["otras_fuentes"]) == 1
+        assert set(digest["casas_nuevas"][0]["ids_relacionados"]) == {id_tt, id_pi}
+
+        _, _, html = build_daily_email(digest, fecha_str="17/12/2026")
+        assert "También publicado en" in html
+
+        # Marcar todo el grupo como notificado -> si llega un tercer clon mañana, NO re-notifica
+        db.mark_email_notified(digest["casas_nuevas"][0]["ids_relacionados"])
+        c_clon3 = normalize_and_evaluate(
+            RawListing(
+                fuente_id="chilepropiedades",
+                external_id="CP-EL-LLANO",
+                url="https://chilepropiedades.cl/el-llano",
+                titulo="Tu nuevo hogar te espera en el corazon de El Llano",
+                tipo_propiedad="casa",
+                comuna="San Miguel",
+                precio_monto=1200000,
+                moneda="CLP",
+                dormitorios=3,
+                m2_utiles=110,
+            ),
+            41500.0,
+            perfil,
+        )
+        db.upsert_property(c_clon3, r1)
+        digest2 = db.get_pending_email_digest()
+        assert len(digest2["casas_nuevas"]) == 0
+        assert len(digest2["clones_ya_notificados_ids"]) == 1
+
+    # Dos deptos distintos con título genérico en la misma comuna/precio NO se colapsan
+    gen_items = [
+        {"id": 1, "titulo": "Departamento en San Petersburgo", "comuna": "San Miguel", "tipo_propiedad": "departamento", "precio_clp": 380000, "url": "https://a/1"},
+        {"id": 2, "titulo": "Departamento en San Petersburgo", "comuna": "San Miguel", "tipo_propiedad": "departamento", "precio_clp": 380000, "url": "https://a/2"},
+    ]
+    assert len(collapse_safe_duplicates(gen_items)) == 2

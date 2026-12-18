@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from .config_loader import OUTPUT_DIR
-from .normalizer import get_comuna_reference_coords
+from .deduplicator import compute_strong_dedup_key
+from .normalizer import get_comuna_reference_coords, strip_accents_lower
 
 
 def _jitter_coords(lat: float, lon: float, seed_text: str) -> tuple[float, float]:
@@ -37,6 +38,12 @@ def generate_dashboard_html(
     for p in propiedades:
         item = dict(p)
         item["es_nueva_corrida"] = bool(ultima_corrida_id and p.get("primera_corrida_id") == ultima_corrida_id)
+        item["strong_dedup_key"] = compute_strong_dedup_key(item)
+        t_low = strip_accents_lower(item.get("titulo") or "")
+        item["es_amoblado"] = "amoblad" in t_low
+        item["es_compromiso_compra"] = (
+            "compromiso" in t_low or "opcion a compra" in t_low or "opcion de compra" in t_low
+        )
         if item.get("lat") is not None and item.get("lon") is not None:
             item["map_lat"] = item["lat"]
             item["map_lon"] = item["lon"]
@@ -353,6 +360,58 @@ def generate_dashboard_html(
     .modal-field {{ display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }}
     .modal-field label {{ font-size: 0.8rem; font-weight: 600; color: var(--muted); }}
     .pill-sync-on {{ background: #dcfce7 !important; color: #166534 !important; border-color: #86efac !important; }}
+    .alt-sources {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }}
+    .alt-sources a {{
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: #f1f5f9;
+      border: 1px solid var(--border-strong);
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }}
+    .alt-sources a:hover {{ background: #e0f2fe; border-color: var(--accent); }}
+    .b-amob {{ background: #fef9c3; color: #854d0e; border: 1px solid #fde047; }}
+    .b-comp {{ background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }}
+    /* Optimización móvil (celular 360px - 768px) */
+    @media (max-width: 768px) {{
+      header {{ padding: 12px 14px; flex-direction: column; align-items: stretch; gap: 10px; }}
+      header h1 {{ font-size: 1.15rem; }}
+      header > div:last-child {{ align-items: flex-start !important; }}
+      .container {{ padding: 10px 12px 32px; }}
+      .kpis {{ grid-template-columns: repeat(2, 1fr); gap: 8px; }}
+      .kpi {{ padding: 10px; }}
+      .kpi .val {{ font-size: 1.25rem; }}
+      .tabs {{ flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }}
+      .tab-btn {{ white-space: nowrap; flex-shrink: 0; padding: 9px 13px; font-size: 0.85rem; }}
+      .filters {{ padding: 12px; gap: 10px; }}
+      .filter-group {{ min-width: 100%; flex: 1 1 100%; }}
+      select, input[type="text"], input[type="number"] {{ font-size: 16px; min-height: 40px; padding: 8px 10px; }}
+      .check-inline {{ width: 100%; padding: 6px 4px; font-size: 0.9rem; }}
+      .check-inline input {{ width: 18px; height: 18px; }}
+      .cards {{ grid-template-columns: 1fr; gap: 12px; }}
+      .card {{ padding: 13px; }}
+      .price-box {{ flex-direction: column; align-items: flex-start; gap: 4px; }}
+      .price-total {{ text-align: left !important; }}
+      .actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+      .btn {{ min-height: 40px; padding: 8px 13px; font-size: 0.86rem; flex: 1 1 auto; justify-content: center; }}
+      .alt-sources a {{ min-height: 34px; padding: 6px 11px; font-size: 0.82rem; }}
+      .user-ctrl {{ flex-direction: column; align-items: stretch; }}
+      .user-ctrl select, .user-ctrl input {{ width: 100%; }}
+      #map {{ height: 460px; }}
+      .grid-2 {{ grid-template-columns: 1fr; }}
+    }}
   </style>
 </head>
 <body>
@@ -438,6 +497,8 @@ def generate_dashboard_html(
         </div>
         <label class="check-inline"><input type="checkbox" id="fSoloPrio" /> Solo 6 comunas prioritarias</label>
         <label class="check-inline"><input type="checkbox" id="fSoloNuevas" /> Solo novedades</label>
+        <label class="check-inline"><input type="checkbox" id="fAgruparRepetidos" checked /> Agrupar repetidos</label>
+        <label class="check-inline"><input type="checkbox" id="fOcultarAmoblados" /> Ocultar amoblados</label>
         <label class="check-inline"><input type="checkbox" id="fMostrarFuera" /> Ver fuera de filtro</label>
       </div>
       <div id="propsCount" style="margin-bottom:10px; color:var(--muted); font-size:0.88rem; font-weight:500;"></div>
@@ -852,10 +913,13 @@ def generate_dashboard_html(
       const texto = (document.getElementById('fTexto').value || '').trim().toLowerCase();
       const soloPrio = document.getElementById('fSoloPrio').checked;
       const soloNuevas = document.getElementById('fSoloNuevas').checked;
+      const agruparRepetidos = document.getElementById('fAgruparRepetidos').checked;
+      const ocultarAmoblados = document.getElementById('fOcultarAmoblados').checked;
       const mostrarFuera = document.getElementById('fMostrarFuera').checked;
 
       const filtered = DATA.propiedades.filter(p => {{
         if (!mostrarFuera && !p.cumple_perfil) return false;
+        if (ocultarAmoblados && p.es_amoblado) return false;
         if (tipo !== 'all' && p.tipo_propiedad !== tipo) return false;
         if (comuna !== 'all' && p.comuna !== comuna) return false;
         if (fuente !== 'all' && p.fuente_id !== fuente) return false;
@@ -902,7 +966,67 @@ def generate_dashboard_html(
         return effectiveTotalPrice(a) - effectiveTotalPrice(b);
       }});
 
-      return filtered;
+      if (!agruparRepetidos) {{
+        return filtered.map(p => Object.assign({{}}, p, {{ _otras_fuentes: [] }}));
+      }}
+
+      // Agrupación conservadora (solo mismo strong_dedup_key + precio dentro de ±12%)
+      function completenessScore(p) {{
+        let s = 0;
+        if (p.gastos_comunes_clp !== null && p.gastos_comunes_clp !== undefined && !p.es_gasto_comun_estimado) s += 3;
+        if (p.ubicacion_precision === 'exacta' && p.lat !== null) s += 2;
+        if (p.fecha_publicacion) s += 2;
+        if (p.m2_utiles || p.m2_totales) s += 1;
+        if (p.estacionamientos !== null && p.estacionamientos !== undefined) s += 1;
+        if (p.bodega !== null && p.bodega !== undefined) s += 1;
+        return s;
+      }}
+      const groups = [];
+      const keyMap = {{}};
+      filtered.forEach(p => {{
+        const skey = p.strong_dedup_key;
+        if (!skey) {{
+          groups.push([p]);
+          return;
+        }}
+        let placed = false;
+        const candIndices = keyMap[skey] || [];
+        for (const gi of candIndices) {{
+          const ref = groups[gi][0];
+          const p1 = p.precio_clp || 0, p2 = ref.precio_clp || 0;
+          const close = (!p1 || !p2) ? true : (Math.abs(p1 - p2) / Math.max(p1, p2) <= 0.12);
+          if (close) {{
+            groups[gi].push(p);
+            placed = true;
+            break;
+          }}
+        }}
+        if (!placed) {{
+          const idx = groups.length;
+          groups.push([p]);
+          if (!keyMap[skey]) keyMap[skey] = [];
+          keyMap[skey].push(idx);
+        }}
+      }});
+
+      return groups.map(grp => {{
+        if (grp.length === 1) return Object.assign({{}}, grp[0], {{ _otras_fuentes: [] }});
+        const ranked = grp.slice().sort((a, b) => completenessScore(b) - completenessScore(a) || effectiveTotalPrice(a) - effectiveTotalPrice(b));
+        const winner = Object.assign({{}}, ranked[0]);
+        const seenU = new Set([winner.url]);
+        winner._otras_fuentes = [];
+        ranked.slice(1).forEach(d => {{
+          if (d.url && !seenU.has(d.url)) {{
+            seenU.add(d.url);
+            winner._otras_fuentes.push({{
+              fuente_nombre: d.fuente_nombre || d.fuente_id,
+              url: d.url,
+              precio_clp: d.precio_clp
+            }});
+          }}
+        }});
+        return winner;
+      }});
     }}
 
     function renderCards() {{
@@ -924,9 +1048,15 @@ def generate_dashboard_html(
         const prioBadge = p.es_comuna_prioritaria ? '<span class="badge b-prio">★ Prioritaria</span>' : '';
         const newBadge = p.es_nueva_corrida ? '<span class="badge b-new">NUEVA</span>' : '';
         const dropBadge = (p.cambio_precio_reciente_clp || 0) < 0 ? `<span class="badge b-drop">Bajó ${{fmtCLP(Math.abs(p.cambio_precio_reciente_clp))}}</span>` : '';
-        const dupBadge = (p.total_en_grupo_dedup || 1) > 1 ? `<span class="badge b-warn">Posible duplicado (${{p.total_en_grupo_dedup}} fuentes)</span>` : '';
+        const amobBadge = p.es_amoblado ? '<span class="badge b-amob">🛋️ Amoblado</span>' : '';
+        const compBadge = p.es_compromiso_compra ? '<span class="badge b-comp">📝 Opción compra</span>' : '';
+        const dupCount = (p._otras_fuentes || []).length;
+        const dupBadge = dupCount > 0 ? `<span class="badge b-warn">En ${{dupCount + 1}} avisos</span>` : '';
         const verifBadge = p.detalle_enriquecido ? '<span class="badge b-ok">✓ Ficha verificada</span>' : '';
         const fueraBadge = !p.cumple_perfil ? `<span class="badge b-err">Fuera de filtro: ${{(p.motivos_descarte || []).join(', ')}}</span>` : '';
+        const altSourcesHtml = dupCount > 0
+          ? `<div class="alt-sources"><span>🔗 También en:</span> ${{p._otras_fuentes.map(o => `<a href="${{o.url}}" target="_blank" rel="noopener">${{o.fuente_nombre}} ↗</a>`).join('')}}</div>`
+          : '';
 
         const gcLine = p.gastos_comunes_clp !== null && p.gastos_comunes_clp !== undefined
           ? `GC real: <strong>${{fmtCLP(p.gastos_comunes_clp)}}</strong> · Total: <strong>${{fmtCLP(p.costo_total_estimado_clp)}}</strong>`
@@ -960,7 +1090,7 @@ def generate_dashboard_html(
           <article class="card ${{p.es_comuna_prioritaria ? 'prioritaria' : ''}} ${{p.es_nueva_corrida ? 'nueva' : ''}} ${{p.estado_usuario === 'descartada' ? 'descartada' : ''}}">
             <div class="card-top">
               <div class="badges">
-                ${{tipoBadge}} ${{prioBadge}} ${{newBadge}} ${{dropBadge}} ${{verifBadge}} ${{dupBadge}} ${{fueraBadge}}
+                ${{tipoBadge}} ${{prioBadge}} ${{newBadge}} ${{dropBadge}} ${{amobBadge}} ${{compBadge}} ${{verifBadge}} ${{dupBadge}} ${{fueraBadge}}
               </div>
               <span class="badge">${{p.comuna || 'Sin comuna'}}</span>
             </div>
@@ -987,6 +1117,7 @@ def generate_dashboard_html(
               <a class="btn btn-primary" href="${{p.url}}" target="_blank" rel="noopener">Ver aviso original ↗</a>
               ${{mapsBtn}}
             </div>
+            ${{altSourcesHtml}}
             ${{userBar}}
           </article>
         `;
@@ -1264,7 +1395,7 @@ def generate_dashboard_html(
       }});
     }});
 
-    ['fTipo','fComuna','fFuente','fOrden','fEstado','fPrecioMax','fTexto','fSoloPrio','fSoloNuevas','fMostrarFuera'].forEach(id => {{
+    ['fTipo','fComuna','fFuente','fOrden','fEstado','fPrecioMax','fTexto','fSoloPrio','fSoloNuevas','fAgruparRepetidos','fOcultarAmoblados','fMostrarFuera'].forEach(id => {{
       document.getElementById(id).addEventListener('input', renderCards);
       document.getElementById(id).addEventListener('change', renderCards);
     }});

@@ -2,10 +2,48 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from .normalizer import normalize_comuna, strip_accents_lower
+
+# Frases legítimas que NO deben disparar exclusiones de pieza/comercial
+_SAFE_TITLE_PHRASES_RE = re.compile(
+    r"\b("
+    r"pieza\s+de\s+servicio|pieza\s+y\s+bano\s+de\s+servicio|pieza\s+principal|"
+    r"centro\s+comercial|sector\s+comercial|zona\s+comercial|plaza\s+comercial|"
+    r"barrio\s+comercial|eje\s+comercial|polo\s+comercial"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Detecta menciones explícitas de dormitorios en el título (ej. "1 Dorm", "2D/1B", "2 dormitorios")
+_TITLE_DORMS_RE = re.compile(
+    r"(?:\b(\d+)\s*(?:dormitorios?|dorms?\.?)\b|\b(\d+)\s*d\s*(?:[+\/\s-]*\d+\s*b)\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_explicit_dorms_from_title(titulo: str | None) -> int | None:
+    """
+    Extrae el máximo número de dormitorios declarado explícitamente en el título.
+    Devuelve None si el título no menciona dormitorios o si menciona '+ servicio'.
+    """
+    if not titulo:
+        return None
+    t = strip_accents_lower(titulo)
+    # Si menciona servicio adicional (+ serv / + pieza de servicio), no contradecir la ficha
+    if re.search(r"(\+|mas)\s*(pieza\s+de\s+)?serv", t):
+        return None
+    nums: list[int] = []
+    for m in _TITLE_DORMS_RE.finditer(t):
+        raw = m.group(1) or m.group(2)
+        if raw and raw.isdigit():
+            val = int(raw)
+            if 1 <= val <= 15:
+                nums.append(val)
+    return max(nums) if nums else None
 
 
 @dataclass
@@ -45,13 +83,16 @@ def evaluate_property(prop: dict[str, Any], perfil: dict[str, Any]) -> Evaluatio
     tipo = (prop.get("tipo_propiedad") or "desconocido").lower()
     if tipo == "casa":
         cfg_camino = caminos.get("casa", {})
+        min_arriendo = int(cfg_camino.get("arriendo_min_clp", 300000))
         tope_arriendo = int(cfg_camino.get("arriendo_max_clp", 1300000))
         gc_ref = int(cfg_camino.get("gasto_comun_referencial_clp", 0))
     elif tipo == "departamento":
         cfg_camino = caminos.get("departamento", {})
+        min_arriendo = int(cfg_camino.get("arriendo_min_clp", 250000))
         tope_arriendo = int(cfg_camino.get("arriendo_max_clp", 1100000))
         gc_ref = int(cfg_camino.get("gasto_comun_referencial_clp", 200000))
     else:
+        min_arriendo = int(perfil.get("precio_min_tipo_desconocido_clp", 250000))
         tope_arriendo = int(perfil.get("precio_max_tipo_desconocido_clp", 1300000))
         gc_ref = 0
 
@@ -78,30 +119,50 @@ def evaluate_property(prop: dict[str, Any], perfil: dict[str, Any]) -> Evaluatio
     motivos_descarte: list[str] = []
     alertas: list[str] = []
 
-    # 1. Exclusiones evidentes por título (arriendo por día, pieza, oficina, etc.)
+    # 1. Exclusiones evidentes por título (palabras + patrones regex con protección de falsos positivos)
     titulo_norm = strip_accents_lower(prop.get("titulo") or "")
+    titulo_limpio = _SAFE_TITLE_PHRASES_RE.sub(" ", titulo_norm)
+    excluido_titulo = False
     for palabra in perfil.get("palabras_excluir_titulo", []):
         p_norm = strip_accents_lower(palabra)
-        if p_norm and p_norm in titulo_norm:
+        if p_norm and p_norm in titulo_limpio:
             motivos_descarte.append(f"Título excluido ({palabra})")
+            excluido_titulo = True
             break
+    if not excluido_titulo:
+        for patron in perfil.get("patrones_excluir_titulo", []):
+            try:
+                m_pat = re.search(patron, titulo_limpio, re.IGNORECASE)
+            except re.error:
+                continue
+            if m_pat:
+                motivos_descarte.append(f"Título excluido ({m_pat.group(0).strip()})")
+                break
 
-    # 2. Precio (ÚNICO PARÁMETRO INTRANSABLE)
+    # 2. Precio (ÚNICO PARÁMETRO INTRANSABLE: entre mínimo realista y tope por camino)
     cumple_precio = True
     if precio_clp is None or precio_clp <= 0:
         cumple_precio = False
         datos_faltantes.append("precio")
         motivos_descarte.append("Sin precio informado")
+    elif min_arriendo > 0 and precio_clp < min_arriendo:
+        cumple_precio = False
+        motivos_descarte.append(
+            f"Precio ${precio_clp:,} bajo mínimo realista de {tipo} (${min_arriendo:,})".replace(",", ".")
+        )
     elif precio_clp > tope_arriendo:
         cumple_precio = False
         motivos_descarte.append(
             f"Precio ${precio_clp:,} supera tope de {tipo} (${tope_arriendo:,})".replace(",", ".")
         )
 
-    # 3. Dormitorios (>= 3; si falta, incluir igual)
+    # 3. Dormitorios (>= 3; si falta, incluir igual; validar contradicción explícita en título)
     dorms_min = caract.get("dormitorios_min", 3)
     dorms = prop.get("dormitorios")
-    if dorms is None:
+    dorms_titulo = extract_explicit_dorms_from_title(prop.get("titulo"))
+    if dorms_min is not None and dorms_titulo is not None and dorms_titulo < int(dorms_min):
+        motivos_descarte.append(f"Título indica {dorms_titulo} dorm. (mínimo {dorms_min})")
+    elif dorms is None:
         datos_faltantes.append("dormitorios")
         if not incluir_si_falta:
             motivos_descarte.append("Sin dato de dormitorios")

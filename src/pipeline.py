@@ -21,6 +21,7 @@ from .normalizer import (
     normalize_comuna,
     normalize_property_type,
     parse_price_text,
+    resolve_comuna_with_title,
 )
 from .sheets_sync import pull_states_from_sheets, push_active_properties_to_sheets
 
@@ -60,7 +61,9 @@ def normalize_and_evaluate(raw: RawListing, uf_clp: float, perfil: dict[str, Any
     moneda = (moneda or "CLP").upper()
     precio_clp = convert_to_clp(monto, moneda, uf_clp)
 
-    comuna_norm = normalize_comuna(raw.comuna or raw.direccion_referencial or raw.titulo)
+    comuna_norm, _ = resolve_comuna_with_title(raw.comuna or raw.direccion_referencial, raw.titulo)
+    if not comuna_norm:
+        comuna_norm = normalize_comuna(raw.titulo)
     tipo_norm = raw.tipo_propiedad
     if tipo_norm not in ("casa", "departamento"):
         tipo_norm = normalize_property_type(f"{raw.tipo_propiedad} {raw.titulo}")
